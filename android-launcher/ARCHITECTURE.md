@@ -20,6 +20,14 @@ shortcut queries/launches, and app info target the entry's UserHandle. An unavai
 profile does not discard stored favorites; a deleted profile (its serial no longer resolves) does. Uninstall actions for other profiles go through their
 app info screen so a package-delete intent cannot remove the personal copy.
 
+Optional automatic Home additions use the catalog's package first-install time and the time
+the user enabled the setting (zero means off). `AutoAddInstalledApps.kt` selects installations
+since that opt-in, and `LauncherRoot` appends their launcher entries to page 1. Handled
+installations are keyed by package/profile and install time, and commit atomically with the
+favorites and layout. Updates, renamed activities, repeated queries, and profile unlocks do not
+re-add a manually removed tile. A cold start also catches installations made while the launcher
+process was absent; ordinary resumes do not add a catalog query or write.
+
 | File | Responsibility |
 | --- | --- |
 | `MainActivity.kt` | Activity lifecycle, edge-to-edge setup, LauncherApps/AppWidgetHost integration |
@@ -65,6 +73,10 @@ layers, without capturing other glass effects or duplicating interactive Composa
 contributors are registered only while a foreground-sampling control is visible. Scene consumers
 observe shared scroll/transition signals in their draw scope; contributors do not launch per-tile
 motion observers. Contributor ordering and wallpaper bitmap shaders are cached between draws.
+Launcher contributors skip recording and child drawing when their placed bounds are completely
+clipped by ancestors. The check lives inside the contributor because Compose also refreshes dirty
+child layers independently of root drawing. Geometry signals restore drawing as soon as content
+enters the clip; composition, placement, live state and input handlers stay mounted.
 Wide Home and
 hidden surfaces keep their optical wallpaper sampling without allocating foreground capture
 layers or observing the scene's scroll/transition signal. Wide glass navigation retains the
@@ -100,3 +112,15 @@ system Back both return from a category to the settings list, then from the list
 Category changes keep the launcher theme boundary and search controller/picker registrations
 mounted, so external picker results retain their existing owners. Settings icons are Google's
 Material Symbols Outlined vectors; their Apache-2.0 license ships in the app's assets.
+
+App icon/label scale state belongs to `FiiLDATheme`. `AppDisplaySizing` applies independent
+multipliers to the current dp/sp baselines and caps icons to each tile's available bounds.
+Label space is measured with the actual text and font metrics, including system font scaling
+and fallback fonts, before fitting the icon.
+`AppDisplaySizingSettings` owns a saveable preview draft; Apply commits both scales together
+on IO before publishing the state. The accepted save completes even if the page closes.
+HomeBoard publishes its measured cell size through `AppSizePreviewMetrics`; the
+settings preview reuses `AppTile` at those dimensions and rejects measurements for another
+posture. This preserves the height-based sideways Home layout and inner-screen
+Home column counts, instead of sizing previews from the settings panel width.
+One shared icon/label setting applies to Home and the drawer; Settings shows a single preview.

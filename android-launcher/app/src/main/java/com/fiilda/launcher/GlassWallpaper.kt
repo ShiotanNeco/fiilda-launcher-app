@@ -432,6 +432,15 @@ internal class GlassWallpaperController(
     internal val state: GlassWallpaperState
         get() = stateHolder.value
 
+    internal fun reloadPreferences() {
+        if (!acceptingRequests) return
+        stateHolder.value = stateHolder.value.copy(
+            reduceTransparency = preferences.readReduceTransparency(),
+            appearance = preferences.readAppearance(),
+            crop = preferences.readCrop(),
+        )
+    }
+
     internal fun start() {
         if (started || !acceptingRequests) return
         started = true

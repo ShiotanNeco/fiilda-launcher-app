@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.setFrom
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import android.os.Build
@@ -195,11 +198,18 @@ fun GlassBackdrop(
     val layoutDirection = LocalLayoutDirection.current
     LaunchedEffect(state, graphicsContext) {
         snapshotFlow {
-            val recorded = state.recordedRevision.intValue == state.snapshotRevision.intValue
-            Triple(recorded, state.captureReady, state.requestedBlurRadii.toList())
-        }.collectLatest { (recorded, ready, radii) ->
+            val revision = state.snapshotRevision.intValue
+            // Invalidation and recording can finish in one frame, leaving readiness unchanged.
+            Triple(
+                revision,
+                state.recordedRevision.intValue == revision && state.captureReady,
+                state.requestedBlurRadii.toList(),
+            )
+        }.collectLatest { (revision, ready, radii) ->
             val size = state.snapshotSize
-            if (!recorded || !ready || size.width <= 0 || size.height <= 0) return@collectLatest
+            if (!ready || size.width <= 0 || size.height <= 0 ||
+                state.snapshotRevision.intValue != revision || state.recordedRevision.intValue != revision
+            ) return@collectLatest
             for (radius in radii) {
                 if (radius in state.blurredSnapshots) continue
                 val blurLayer = graphicsContext.createGraphicsLayer()
@@ -208,7 +218,9 @@ fun GlassBackdrop(
                     if (radius > 0) {
                         blurLayer.renderEffect = BlurEffect(radius.toFloat(), radius.toFloat(), TileMode.Clamp)
                     }
-                    val rendered = runCatching { blurLayer.toImageBitmap() }.getOrNull() ?: continue
+                    val rendered = runCatching { blurLayer.toImageBitmap() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull() ?: continue
                     // Keep the shared image on the GPU; a software bitmap is re-uploaded every
                     // time a surface draws it.
                     val image = withContext(Dispatchers.Default) {
@@ -219,6 +231,12 @@ fun GlassBackdrop(
                             rendered
                         }
                     }
+                    currentCoroutineContext().ensureActive()
+                    // A size/content change can precede delivery of the next flow emission.
+                    if (state.snapshotRevision.intValue != revision ||
+                        state.recordedRevision.intValue != revision ||
+                        state.snapshotSize != size || !state.captureReady
+                    ) return@collectLatest
                     state.blurredSnapshots[radius] = image
                 } finally {
                     graphicsContext.releaseGraphicsLayer(blurLayer)

@@ -275,6 +275,7 @@ internal fun LauncherGlassHost(
                 ): Modifier {
                     return modifier.glassSceneContributor(
                         scene = scene,
+                        cullClippedContent = true,
                         enabled = enabled,
                         alpha = alpha,
                         zIndex = zIndex,

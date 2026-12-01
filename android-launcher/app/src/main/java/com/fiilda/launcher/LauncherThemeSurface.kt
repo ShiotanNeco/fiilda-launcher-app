@@ -20,6 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** Palette accessors and the root Material/Classic/Metro theme boundary. */
 // These composable getters preserve the existing FiiLDA* call sites while routing every launcher
@@ -61,18 +64,43 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
     var systemThemeConfig by remember { mutableStateOf(readSystemThemeConfig(context)) }
     val systemDarkTheme = isSystemInDarkTheme()
     val launcherTheme = systemThemeConfig.resolve(manualTheme, systemDarkTheme)
+    var appDisplaySizing by remember { mutableStateOf(readAppDisplaySizing(context)) }
+    val appSizePreviewMetrics = remember { AppSizePreviewMetrics() }
+    var showAppLabels by remember { mutableStateOf(readShowAppLabels(context)) }
+    var showNotificationBadges by remember { mutableStateOf(readShowNotificationBadges(context)) }
+    var separateWideHomeOrder by remember { mutableStateOf(readSeparateWideHomeOrder(context)) }
+    var homeLayoutLocked by remember { mutableStateOf(readHomeLayoutLocked(context)) }
+    var reduceMotion by remember { mutableStateOf(readReduceMotion(context)) }
     val themePreferences = remember(context) {
         context.getSharedPreferences(LauncherThemePreferencesName, android.content.Context.MODE_PRIVATE)
     }
     DisposableEffect(themePreferences) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
-            if (key == LauncherThemePreferenceKey) {
-                manualTheme = parseLauncherThemeToken(
-                    preferences.getString(LauncherThemePreferenceKey, LauncherTheme.DEFAULT.token),
-                )
-            }
-            if (key in SystemThemePreferenceKeys) {
-                systemThemeConfig = readSystemThemeConfig(context)
+            when (key) {
+                LauncherThemePreferenceKey -> {
+                    manualTheme = parseLauncherThemeToken(
+                        preferences.getString(LauncherThemePreferenceKey, LauncherTheme.DEFAULT.token),
+                    )
+                }
+                in SystemThemePreferenceKeys -> {
+                    systemThemeConfig = readSystemThemeConfig(context)
+                }
+                AppIconScalePreferenceKey, AppLabelScalePreferenceKey -> {
+                    appDisplaySizing = readAppDisplaySizing(context)
+                }
+                ShowAppLabelsPreferenceKey -> {
+                    showAppLabels = readShowAppLabels(context)
+                }
+                ShowNotificationBadgesPreferenceKey -> {
+                    showNotificationBadges = readShowNotificationBadges(context)
+                }
+                SeparateWideHomeOrderPreferenceKey -> {
+                    separateWideHomeOrder = readSeparateWideHomeOrder(context)
+                }
+                HomeLayoutLockedKey -> homeLayoutLocked = readHomeLayoutLocked(context)
+                ReduceMotionPreferenceKey -> {
+                    reduceMotion = readReduceMotion(context)
+                }
             }
         }
         themePreferences.registerOnSharedPreferenceChangeListener(listener)
@@ -87,10 +115,6 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
     // pending picker result, and changing themes retains the private wallpaper copy.
     val glassWallpaperController = rememberGlassWallpaperController(context)
     RegisterGlassWallpaperPicker(glassWallpaperController)
-    var showAppLabels by remember { mutableStateOf(readShowAppLabels(context)) }
-    var showNotificationBadges by remember { mutableStateOf(readShowNotificationBadges(context)) }
-    var separateWideHomeOrder by remember { mutableStateOf(readSeparateWideHomeOrder(context)) }
-    var reduceMotion by remember { mutableStateOf(readReduceMotion(context)) }
     val isMaterialTheme = launcherTheme == LauncherTheme.MATERIAL
     val materialColorScheme = if (isMaterialTheme) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -126,6 +150,15 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
             true
         } else {
             false
+        }
+    }
+    val changeAppDisplaySizing: suspend (AppDisplaySizing) -> Boolean = { requested ->
+        // Finish an accepted save even if Back closes the settings page during disk I/O.
+        withContext(NonCancellable) {
+            val normalized = requested.normalized()
+            val saved = withContext(Dispatchers.IO) { saveAppDisplaySizing(context, normalized) }
+            if (saved) appDisplaySizing = normalized
+            saved
         }
     }
     val changeAppLabels: (Boolean) -> Boolean = { requestedShowAppLabels ->
@@ -215,11 +248,15 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
         LocalSystemThemeConfigChanger provides changeSystemThemeConfig,
         LocalGlassWallpaperController provides glassWallpaperController,
         LocalGlassReduceTransparency provides glassWallpaperController.state.reduceTransparency,
+        LocalAppDisplaySizing provides appDisplaySizing,
+        LocalAppDisplaySizingChanger provides changeAppDisplaySizing,
+        LocalAppSizePreviewMetrics provides appSizePreviewMetrics,
         LocalShowAppLabels provides showAppLabels,
         LocalShowAppLabelsChanger provides changeAppLabels,
         LocalShowNotificationBadges provides showNotificationBadges,
         LocalShowNotificationBadgesChanger provides changeNotificationBadges,
         LocalSeparateWideHomeOrder provides separateWideHomeOrder,
+        LocalHomeLayoutLocked provides homeLayoutLocked,
         LocalSeparateWideHomeOrderChanger provides changeSeparateWideHomeOrder,
         LocalReduceMotion provides reduceMotion,
         LocalReduceMotionChanger provides changeReduceMotion,

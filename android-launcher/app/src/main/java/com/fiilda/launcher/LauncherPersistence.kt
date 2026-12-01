@@ -515,7 +515,9 @@ internal fun persistHomeLayoutTransaction(
     pendingPinnedShortcutUnpins: List<PendingPinnedShortcutUnpin>? = null,
     folders: List<HomeFolder>? = null,
     expectedLayout: HomeLayout? = null,
+    autoAddedAppInstallations: Map<String, Long>? = null,
 ): Boolean = synchronized(LauncherUriPersistenceLock) {
+    if (autoAddedAppInstallations != null && readHomeLayoutLocked(context)) return@synchronized false
     val canonical = canonicalizeHomeLayout(layout)
     val pages = canonical.toHomePages()
     val preferences = context.getSharedPreferences(FavoritePreferencesName, Context.MODE_PRIVATE)
@@ -552,6 +554,9 @@ internal fun persistHomeLayoutTransaction(
         )
     }
     folders?.let { editor.putString(HomeFoldersKey, serializeHomeFolders(it)) }
+    autoAddedAppInstallations?.let {
+        editor.putString(AutoAddedAppInstallationsKey, serializeAutoAddedAppInstallations(it))
+    }
     editor.commit()
 }
 

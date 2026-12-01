@@ -40,6 +40,7 @@ class PinShortcutConfirmationActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val restoredPlatformAccepted = savedInstanceState
             ?.getBoolean(SavedAcceptedPinKey, false) == true
+        if (!restoredPlatformAccepted && rejectLockedLayout()) return
         val restoredRecord = parsePinnedShortcutRecords(
             savedInstanceState?.getString(SavedAcceptedRecordKey),
         ).firstOrNull()
@@ -119,6 +120,7 @@ class PinShortcutConfirmationActivity : ComponentActivity() {
 
     private fun acceptPin() = synchronized(PinnedShortcutCleanupLock) {
         if (hasHandledRequest) return
+        if (!platformAccepted && rejectLockedLayout()) return
         hasHandledRequest = true
         val request = pinItemRequest
         val record = pendingRecord
@@ -181,6 +183,14 @@ class PinShortcutConfirmationActivity : ComponentActivity() {
             setResult(RESULT_OK)
         }
         finish()
+    }
+
+    private fun rejectLockedLayout(): Boolean {
+        if (!readHomeLayoutLocked(this)) return false
+        Toast.makeText(this, tr("ホームの配置をロック中", "Home layout is locked"), Toast.LENGTH_SHORT).show()
+        setResult(RESULT_CANCELED)
+        finish()
+        return true
     }
 
     private fun cancelPin() = synchronized(PinnedShortcutCleanupLock) {

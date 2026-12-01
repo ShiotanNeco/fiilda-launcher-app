@@ -18,7 +18,9 @@ every theme scrolls behind the floating field, with end padding to bring the fin
 Glass also blurs the overlapping tiles; opaque themes hide them under the field's solid surface. Keyboard and navigation
 insets lift the field without changing this boundary treatment. The search field reserves the
 resting navigation height throughout keyboard motion, so IME dismissal returns directly to the
-resting position without dipping below it. Tabs stay mounted behind the IME and are revealed
+resting position without dipping below it. The activity uses `adjustResize`; IME insets are
+applied during layout through `windowInsetsPadding` and lazy grid `contentPadding`, without
+reading animated heights during composition. Tabs stay mounted behind the IME and are revealed
 by its closing animation, rather than appearing after the final keyboard frame.
 
 ## Controller

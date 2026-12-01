@@ -640,6 +640,7 @@ internal fun FitText(
     color: Color,
     maxFontSize: androidx.compose.ui.unit.TextUnit,
     minFontSize: androidx.compose.ui.unit.TextUnit,
+    lineHeight: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
     modifier: Modifier = Modifier,
     fontWeight: FontWeight? = null,
     textAlign: TextAlign = TextAlign.Center,
@@ -650,6 +651,7 @@ internal fun FitText(
         style = androidx.compose.ui.text.TextStyle(
             color = color,
             fontSize = maxFontSize,
+            lineHeight = lineHeight,
             fontWeight = fontWeight,
             textAlign = textAlign,
         ),

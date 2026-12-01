@@ -395,7 +395,7 @@ internal fun pruneWidgetSizeOverrides(
     .filterKeys(::isWidgetHomeId)
     .filter { (id, choice) -> !choice.isAuto || id.startsWith(ExternalWidgetIdPrefix) }
 
-private fun isWidgetHomeId(id: String): Boolean {
+internal fun isWidgetHomeId(id: String): Boolean {
     if (id.isBlank() || id.contains('\t') || id.contains('\r') || id.contains('\n')) {
         return false
     }

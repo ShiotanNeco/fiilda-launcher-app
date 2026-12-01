@@ -879,7 +879,7 @@ internal fun ExternalWidgetTile(
 internal fun PinnedShortcutTile(
     shortcut: ResolvedPinnedShortcut,
 ) {
-    Box(
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .then(
@@ -892,6 +892,17 @@ internal fun PinnedShortcutTile(
             .padding(4.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val displaySizing = LocalAppDisplaySizing.current
+        val showLabel = shouldRenderAppLabel(LocalShowAppLabels.current)
+        val labelSize = displaySizing.labelSizeSp(9f).sp
+        val labelHeight = if (showLabel) measuredAppLabelHeight(
+            shortcut.label, labelSize, maxWidth, 2, androidx.compose.material3.LocalTextStyle.current,
+        ) else 0.dp
+        val iconSize = minOf(
+            displaySizing.iconSizeDp(42f).dp,
+            maxWidth,
+            (maxHeight - labelHeight).coerceAtLeast(0.dp),
+        )
         Column(
             modifier = Modifier.launcherGlassContributor(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -909,13 +920,14 @@ internal fun PinnedShortcutTile(
                         shortcut.icon ?: imageView.context.getDrawable(android.R.drawable.sym_def_app_icon),
                     )
                 },
-                modifier = Modifier.size(42.dp),
+                modifier = Modifier.size(iconSize),
             )
-            if (shouldRenderAppLabel(LocalShowAppLabels.current)) {
+            if (showLabel) {
                 Text(
                     text = shortcut.label,
                     color = FiiLDAInk,
-                    fontSize = 9.sp,
+                    fontSize = labelSize,
+                    lineHeight = labelSize * AppLabelLineHeightRatio,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -965,15 +977,29 @@ internal fun WebLinkTileView(
         ) {
             val wideRow = size.rowSpan == 1 && size.columnSpan >= 2
             // Match app tiles: the same label size and fitted icon size for the footprint.
-            val labelFontSize = homeAppTileLabelFontSizeSp(posture).sp
-            val labelHeight = with(LocalDensity.current) { labelFontSize.toDp() } * AppLabelLineHeightRatio + 2.dp
+            val displaySizing = LocalAppDisplaySizing.current
+            val standardLabelSize = homeAppTileLabelFontSizeSp(posture).sp
+            val labelFontSize = displaySizing.labelSizeSp(standardLabelSize.value).sp
+            val standardLabelHeight = if (showLabel && !wideRow) measuredAppLabelHeight(
+                label, standardLabelSize, maxWidth, 1,
+                androidx.compose.ui.text.TextStyle.Default, horizontalPadding = 2.dp,
+            ) + 2.dp else 0.dp
+            val labelHeight = if (showLabel && !wideRow) measuredAppLabelHeight(
+                label, labelFontSize, maxWidth, 1,
+                androidx.compose.ui.text.TextStyle.Default, horizontalPadding = 2.dp,
+            ) + 2.dp else 0.dp
             val iconSize = if (wideRow) {
-                (maxHeight * 0.8f).coerceIn(24.dp, 72.dp)
+                minOf(
+                    displaySizing.iconSizeDp((maxHeight * 0.8f).coerceIn(24.dp, 72.dp).value).dp,
+                    maxHeight,
+                    if (showLabel) maxWidth * 0.5f else maxWidth,
+                )
             } else {
-                fittedAppIconSizeDp(
+                displaySizing.fittedIconSizeDp(
                     preferredDp = if (size.rowSpan >= 2 && size.columnSpan >= 2) 87f else 63f,
                     availableWidthDp = maxWidth.value,
                     availableHeightDp = maxHeight.value,
+                    standardLabelHeightDp = if (showLabel) standardLabelHeight.value else 0f,
                     labelHeightDp = if (showLabel) labelHeight.value else 0f,
                 ).dp
             }
@@ -991,6 +1017,7 @@ internal fun WebLinkTileView(
                             text = label,
                             color = FiiLDAInk,
                             fontSize = labelFontSize,
+                            lineHeight = labelFontSize * AppLabelLineHeightRatio,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -1009,7 +1036,8 @@ internal fun WebLinkTileView(
                             text = label,
                             color = FiiLDAMuted,
                             maxFontSize = labelFontSize,
-                            minFontSize = AppLabelMinFontSizeSp.sp,
+                            lineHeight = labelFontSize * AppLabelLineHeightRatio,
+                            minFontSize = displaySizing.labelSizeSp(AppLabelMinFontSizeSp.toFloat()).sp,
                             modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp),
                         )
                     }

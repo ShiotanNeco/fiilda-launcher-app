@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.nativeCanvas
@@ -237,7 +238,7 @@ internal class GlassSceneContributorRecord(
     var geometryVersion by mutableStateOf<Any?>(null)
     var cornerRadiusPx by mutableStateOf(0f)
     var coordinates by mutableStateOf<LayoutCoordinates?>(null)
-    private var geometrySnapshot: GlassContributorGeometrySnapshot? = null
+    private var geometrySnapshot by mutableStateOf<GlassContributorGeometrySnapshot?>(null)
     var captureReady by mutableStateOf(false)
 
     fun update(
@@ -265,6 +266,18 @@ internal class GlassSceneContributorRecord(
     /** Read while drawing, so a fading ancestor does not recompose every contributor. */
     fun currentAlpha(): Float = alpha().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
 
+    fun isContentVisible(): Boolean {
+        @Suppress("UNUSED_VARIABLE")
+        val geometry = geometrySnapshot
+        resolveGlassGeometry(geometryVersion)
+        val source = coordinates ?: return false
+        if (!source.isAttached) return false
+        val bounds = runCatching {
+            source.findRootCoordinates().localBoundingBoxOf(source, clipBounds = true)
+        }.getOrNull()
+        return glassSceneContentVisible(bounds)
+    }
+
     fun updateCoordinates(coordinates: LayoutCoordinates): Boolean {
         val snapshot = GlassContributorGeometrySnapshot(
             size = coordinates.size,
@@ -287,6 +300,12 @@ private data class GlassContributorGeometrySnapshot(
     val rootBounds: Rect?,
 )
 
+internal fun glassSceneContentVisible(clippedBounds: Rect?): Boolean =
+    clippedBounds == null ||
+        !clippedBounds.left.isFinite() || !clippedBounds.top.isFinite() ||
+        !clippedBounds.right.isFinite() || !clippedBounds.bottom.isFinite() ||
+        !clippedBounds.isEmpty
+
 /**
  * Registers sharp content in a reusable GraphicsLayer while leaving the visible child and its
  * semantics/gestures unchanged. Pass [fallbackColor] for View/SurfaceView-backed content whose
@@ -300,6 +319,7 @@ private fun Modifier.glassSceneContributorImpl(
     fallbackColor: Color?,
     geometryVersion: Any?,
     cornerRadius: Dp,
+    cullClippedContent: Boolean,
 ): Modifier = composed(
     inspectorInfo = {
         name = "glassSceneContributor"
@@ -316,6 +336,7 @@ private fun Modifier.glassSceneContributorImpl(
     if (!enabled) return@composed this
     val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
     val record = remember(scene) { GlassSceneContributorRecord(layer = layer) }
+    val contentVisible by remember(record) { derivedStateOf { record.isContentVisible() } }
     val density = LocalDensity.current
     val cornerRadiusPx = (cornerRadius.value * density.density)
         .takeIf { it.isFinite() }
@@ -338,13 +359,26 @@ private fun Modifier.glassSceneContributorImpl(
         }
     }
     this
+        .onPlaced {
+            if (record.updateCoordinates(it)) scene.invalidate()
+        }
         .onGloballyPositioned {
             if (record.updateCoordinates(it)) scene.invalidate()
         }
         .drawWithContent {
+            // Compose refreshes dirty child layers even when an ancestor skipped drawing them.
+            // Stop inside that layer, after its real parent clips have been applied.
+            if (cullClippedContent && !contentVisible) {
+                android.os.Trace.beginSection("GlassScene:skip")
+                scene.markCapture(record, ready = false)
+                android.os.Trace.endSection()
+                return@drawWithContent
+            }
             val hardware = drawContext.canvas.nativeCanvas.isHardwareAccelerated
             if (enabled && fallbackColor == null && hardware) {
+                android.os.Trace.beginSection("GlassScene:record")
                 record.layer.record { this@drawWithContent.drawContent() }
+                android.os.Trace.endSection()
                 drawLayer(record.layer)
                 scene.markCapture(record, ready = true)
             } else {
@@ -365,6 +399,7 @@ fun Modifier.glassSceneContributor(
     fallbackColor: Color? = null,
     geometryVersion: Any? = null,
     cornerRadius: Dp = 0.dp,
+    cullClippedContent: Boolean = false,
 ): Modifier = glassSceneContributorImpl(
     scene = scene,
     enabled = enabled,
@@ -373,6 +408,7 @@ fun Modifier.glassSceneContributor(
     fallbackColor = fallbackColor,
     geometryVersion = geometryVersion,
     cornerRadius = cornerRadius,
+    cullClippedContent = cullClippedContent,
 )
 
 private fun GlassSceneState.markCapture(

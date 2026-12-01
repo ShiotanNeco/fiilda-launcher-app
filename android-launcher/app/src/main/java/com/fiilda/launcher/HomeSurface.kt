@@ -39,8 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.items
@@ -110,6 +110,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 /** Home presentation, board layout, and drag coordinator UI. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeSurface(
     posture: Posture,
@@ -189,12 +190,11 @@ internal fun HomeSurface(
         )
     }
     val glassEnabled = LocalLauncherGlass.current.enabled
-    val homeImeBottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     // The navigation bar is a sibling overlay in the launcher root. Keep the final board item
     // reachable while preserving the existing wide canvas, which intentionally has no bar.
     val homeTrailingOverlayPadding = if (
         posture != Posture.INNER_LANDSCAPE &&
-        homeImeBottomPadding <= 0.dp
+        !WindowInsets.isImeVisible
     ) {
         navigationBottomPadding
     } else {
@@ -1078,6 +1078,7 @@ private fun HomeBoard(
     val battery = rememberBatteryStatus()
     val homeTouchSlop = ViewConfiguration.get(LocalView.current.context).scaledTouchSlop.toFloat()
     val dragState = remember { HomeDragState() }
+    val layoutLocked = LocalHomeLayoutLocked.current
     val previewState = remember { HomePreviewState() }
     val activeDragSession = remember { mutableStateOf<HomeDragSession?>(null) }
     var folderDropTargetId by remember { mutableStateOf<String?>(null) }
@@ -1160,7 +1161,7 @@ private fun HomeBoard(
 
     // A posture change or removal of the active item invalidates the measured rectangles. Do not
     // commit a stale preview in either case.
-    LaunchedEffect(posture) {
+    LaunchedEffect(posture, layoutLocked) {
         if (dragState.isDragging) {
             dragState.cancel()
             cancelActiveDrag()
@@ -1207,6 +1208,10 @@ private fun HomeBoard(
             (maxHeight - gap * (fixedCanvasRows - 1)) / fixedCanvasRows
         } else {
             (maxWidth - gap * (columns - 1)) / columns
+        }
+        val sizePreviewMetrics = LocalAppSizePreviewMetrics.current
+        androidx.compose.runtime.SideEffect {
+            sizePreviewMetrics.home = AppSizePreviewCell(posture, cellWidth)
         }
         // Provider metadata and HostView default padding can change after a package update or a
         // density/configuration change. Re-query on every actual board-width change so AUTO
@@ -1822,7 +1827,7 @@ private fun HomeBoard(
                         is HomeItem.Folder -> tr("サイズ ${item.folder.size.label}", "Size ${item.folder.size.label}")
                         is HomeItem.WebLink -> tr("Webリンク、${item.link.url}", "Web link, ${item.link.url}")
                     },
-                    accessibilityReorderActions = accessibilityReorderActions,
+                    accessibilityReorderActions = if (layoutLocked) emptyList() else accessibilityReorderActions,
                     onClick = when (item) {
                         // A populated split tile has its own exclusive child targets. Leaving the
                         // outer tap action installed would make a subdued empty cell launch the
@@ -1964,7 +1969,7 @@ private fun HomeBoard(
                             onPointerUp = onWidgetPointerUp,
                             onGestureCancel = onWidgetGestureCancel,
                             onGestureEnabled = {
-                                externalWidgetHostBounds.value != null
+                                !layoutLocked && externalWidgetHostBounds.value != null
                             },
                             onHostBoundsChanged = { bounds ->
                                 externalWidgetHostBounds.value = bounds
@@ -2001,6 +2006,42 @@ private fun HomeBoard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Tiles claim DOWN first. Observe the remaining presses without taking movement from the pager. */
+@Composable
+internal fun Modifier.homeBackgroundMenu(posture: Posture, onOpen: () -> Unit): Modifier {
+    val open by rememberUpdatedState(onOpen)
+    val view = LocalView.current
+    return semantics {
+        onLongClick(label = tr("ホーム画面の操作", "Home screen actions")) {
+            open()
+            true
+        }
+    }.pointerInput(posture) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed || currentEvent.changes.size != 1) return@awaitEachGesture
+            val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                do {
+                    val change = awaitPointerEvent(PointerEventPass.Final).changes.singleOrNull()
+                        ?: break
+                    if (change.id != down.id || !change.pressed || change.isConsumed ||
+                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    ) break
+                } while (true)
+                true
+            }
+            if (cancelled == null) {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                open()
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
             }
         }
     }
@@ -2090,6 +2131,7 @@ private fun HomeDragItem(
 ) {
     val view = LocalView.current
     val isWindows8 = LocalLauncherTheme.current == LauncherTheme.WINDOWS_8
+    val layoutLocked = LocalHomeLayoutLocked.current
     // The dragged item moves through an ancestor graphics layer without layout. Its optical
     // surface and sharp scene record follow that movement through a draw-time signal, so pointer
     // moves redraw the glass without recomposing the item.
@@ -2230,7 +2272,7 @@ private fun HomeDragItem(
                         } ?: return@onGloballyPositioned,
                     )
                 }
-                .pointerInput(id) {
+                .pointerInput(id, layoutLocked) {
                 var acceptedGesture = false
                 var gestureEnded = false
                 var childOwnsGesture = false
@@ -2243,6 +2285,9 @@ private fun HomeDragItem(
                             requireUnconsumed = false,
                             pass = PointerEventPass.Main,
                         )
+                        // Child controls have already seen DOWN. Reserve the tile's press so the
+                        // Home background cannot also open its menu, including on a drag-only tile.
+                        down.consume()
                         val gestureGeneration = currentDragGeneration()
                         val pointerAtDown = pointerCoordinates.value
                             ?.homePointerInRoot(down.position)
@@ -2289,6 +2334,18 @@ private fun HomeDragItem(
                             }
                         } ?: HomePressOutcome.LONG_PRESS
 
+                        if (outcome == HomePressOutcome.LONG_PRESS && layoutLocked) {
+                            currentOnLongPress?.let { openMenu ->
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                openMenu(null)
+                            }
+                            // Consume the rest of this press so lifting the finger cannot tap the tile.
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                            } while (event.changes.any { it.pressed })
+                            return@awaitEachGesture
+                        }
                         if (outcome == HomePressOutcome.LONG_PRESS) {
                             // Once the timeout wins, this pointer belongs to the launcher until
                             // its UP/cancel. Even if another observer cancels HomeDragState in
@@ -2500,8 +2557,8 @@ private fun EmptyHomePageHint(modifier: Modifier) {
         )
         Text(
             text = tr(
-                "アプリ一覧でアプリを長押しして、このページに追加できます。",
-                "Long press an app in the app list to add it to this page.",
+                "空白を長押しするとホームのメニューが開きます。アプリはアプリ一覧で長押しして追加できます。",
+                "Long press an empty space for Home actions. To add an app, long press it in the app list.",
             ),
             color = FiiLDAMuted,
             fontSize = 13.sp,

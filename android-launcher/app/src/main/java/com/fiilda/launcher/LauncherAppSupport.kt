@@ -113,6 +113,7 @@ internal data class LaunchableApp(
     val dynamicIcon: DynamicAppIconSpec? = null,
     /** Null denotes the launcher's own profile; other profiles have a stable storage identity. */
     val profile: LauncherAppProfile? = null,
+    val firstInstallTime: Long = 0L,
 )
 
 internal data class LauncherAppProfile(val user: UserHandle, val serialNumber: Long)
@@ -142,6 +143,7 @@ internal data class LaunchableAppIconCacheKey(
 private data class LaunchableAppPackageVersion(
     val versionCode: Long,
     val lastUpdateTime: Long,
+    val firstInstallTime: Long,
 )
 
 /** A query identity combines ordering (for prune races) with package invalidation state. */
@@ -378,6 +380,7 @@ internal suspend fun queryLaunchableApps(context: Context): List<LaunchableApp> 
                     LaunchableAppPackageVersion(
                         versionCode = packageInfo.longVersionCode,
                         lastUpdateTime = packageInfo.lastUpdateTime,
+                        firstInstallTime = packageInfo.firstInstallTime,
                     )
                 }.also { packageVersion ->
                     packageVersions[activityInfo.packageName] = packageVersion
@@ -438,6 +441,7 @@ internal suspend fun queryLaunchableApps(context: Context): List<LaunchableApp> 
                     tileColorArgb = colors.tileColorArgb,
                     tileContentColorArgb = colors.tileContentColorArgb,
                     dynamicIcon = dynamicIcon,
+                    firstInstallTime = packageVersion?.firstInstallTime ?: 0L,
                 ),
             )
         }
@@ -487,6 +491,7 @@ private suspend fun queryAssociatedProfileApps(
                     tileColorArgb = color,
                     tileContentColorArgb = accessibleTileForegroundArgb(color),
                     profile = LauncherAppProfile(user, serial),
+                    firstInstallTime = runCatching { activity.firstInstallTime }.getOrDefault(0L),
                 ))
             }
         }

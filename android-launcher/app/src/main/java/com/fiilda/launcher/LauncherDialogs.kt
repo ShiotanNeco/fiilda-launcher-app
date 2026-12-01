@@ -123,6 +123,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -501,8 +503,10 @@ private fun RowScope.ActionTile(
     text: String,
     icon: ImageVector,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val colors = actionMenuColors()
+    val ink = if (enabled) colors.ink else colors.muted.copy(alpha = 0.6f)
     Column(
         modifier = Modifier
             .weight(1f)
@@ -510,7 +514,7 @@ private fun RowScope.ActionTile(
             .heightIn(min = 72.dp)
             .clip(LauncherTileShape)
             .background(colors.group)
-            .clickable(role = Role.Button, onClickLabel = text, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = text, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
@@ -518,11 +522,11 @@ private fun RowScope.ActionTile(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = colors.ink,
+            tint = ink,
         )
         Text(
             text = text,
-            color = colors.ink,
+            color = ink,
             style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -829,6 +833,82 @@ private fun ActionSizeStepper(
 }
 
 @Composable
+private fun HomeMenuTiles(
+    onOpenSettings: () -> Unit,
+    primaryAction: @Composable RowScope.() -> Unit,
+) {
+    ActionTileRow {
+        primaryAction()
+        ActionTile(tr("ランチャー設定", "Launcher settings"), Icons.Outlined.Settings, onOpenSettings)
+    }
+}
+
+@Composable
+private fun HomeLayoutLockAction(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val locked = LocalHomeLayoutLocked.current
+    ActionGroup {
+        ActionRow(
+            text = if (locked) tr("配置ロックを解除", "Unlock Home layout") else tr("ホームの配置をロック", "Lock Home layout"),
+            icon = if (locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+            onClick = {
+                editHomeLayoutLock(context, !locked).apply()
+                onDismiss()
+            },
+        )
+    }
+}
+
+@Composable
+internal fun HomePageActionDialog(
+    page: Int,
+    homePageCount: Int,
+    homePageChangePending: Boolean,
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onAddWidget: () -> Unit,
+    onAddHomePage: () -> Unit,
+    onRemoveHomePage: (Int, (Int?) -> Unit) -> Unit,
+) {
+    val locked = LocalHomeLayoutLocked.current
+    ActionSheet(onDismiss = { if (!homePageChangePending) onDismiss() }) {
+        if (homePageChangePending) {
+            Text(tr("ホーム画面を保存中…", "Saving Home…"), color = actionMenuColors().ink)
+            return@ActionSheet
+        }
+        ActionSheetHeader(
+            label = tr("ホーム${page + 1}", "Home ${page + 1}"),
+            subtitle = tr("ホーム画面の操作", "Home screen actions"),
+            leading = { ActionHeaderBadge(Icons.Outlined.Home) },
+        )
+        HomeMenuTiles(onOpenSettings) {
+            ActionTile(
+                text = tr("ウィジェットを追加", "Add widget"),
+                icon = Icons.Outlined.Widgets,
+                onClick = onAddWidget,
+                enabled = !locked,
+            )
+        }
+        HomeLayoutLockAction(onDismiss)
+        if (locked) return@ActionSheet
+        ActionGroup {
+            ActionRow(
+                text = tr("ホーム画面を追加", "Add Home page"),
+                icon = Icons.Filled.Add,
+                onClick = onAddHomePage,
+            )
+        }
+        ActionHomePageRemoval(
+            page = page,
+            homePageCount = homePageCount,
+            homePageChangePending = homePageChangePending,
+            onRemoveHomePage = onRemoveHomePage,
+            onRemoved = { onDismiss() },
+        )
+    }
+}
+
+@Composable
 internal fun AppActionDialog(
     app: LaunchableApp,
     isFavorite: Boolean,
@@ -878,7 +958,8 @@ internal fun AppActionDialog(
         addTargetHomePage = addTargetHomePage.coerceIn(0, homePageCount - 1)
         moveTargetHomePage = moveTargetHomePage.coerceIn(0, homePageCount - 1)
     }
-    var menuPage by remember { mutableStateOf(ActionMenuPage.MAIN) }
+    val locked = LocalHomeLayoutLocked.current
+    var menuPage by remember(locked) { mutableStateOf(ActionMenuPage.MAIN) }
     ActionSheet(
         onDismiss = { if (!homePageChangePending) onDismiss() },
         scrollToTopKey = menuPage,
@@ -899,20 +980,14 @@ internal fun AppActionDialog(
                     subtitle = currentHomePage?.let { tr("ホーム${it + 1}のアプリ", "App on Home ${it + 1}") } ?: tr("アプリ", "Apps"),
                     leading = { FolderAppIcon(app, 48.dp) },
                 )
-                // Settings stays in the first viewport even on the cover display.
-                ActionTileRow {
+                HomeMenuTiles(onOpenSettings) {
                     ActionTile(
                         text = tr("アプリ情報", "App info"),
                         icon = Icons.Outlined.Info,
                         onClick = onOpenAppInfo,
                     )
-                    ActionTile(
-                        text = tr("ランチャー設定", "Launcher settings"),
-                        icon = Icons.Outlined.Settings,
-                        onClick = onOpenSettings,
-                    )
                 }
-                if (!isFavorite) {
+                if (!isFavorite && !locked) {
                     ActionGroup {
                         // A target is only relevant while adding an app or widget.
                         ActionGroupPageSelector(
@@ -934,9 +1009,9 @@ internal fun AppActionDialog(
                             onClick = { if (onAddWidget(addTargetHomePage)) onDismiss() },
                         )
                     }
-                } else {
+                } else if (isFavorite) {
                     ActionGroup {
-                        ActionRow(
+                        if (!locked) ActionRow(
                             text = tr("サイズ", "Size"),
                             icon = Icons.Outlined.AspectRatio,
                             value = tileSize.label,
@@ -956,13 +1031,13 @@ internal fun AppActionDialog(
                             accessibilityLabel = tr("表示と通知。現在 ${contentMode.label}", "Display and notifications. Currently ${contentMode.label}"),
                             onClick = { menuPage = ActionMenuPage.DISPLAY },
                         )
-                        ActionRow(
+                        if (!locked) ActionRow(
                             text = tr("ウィジェットを追加", "Add widget"),
                             icon = Icons.Outlined.Widgets,
                             onClick = { if (onAddWidget(addTargetHomePage)) onDismiss() },
                         )
                     }
-                    if (currentHomePage != null) {
+                    if (!locked && currentHomePage != null) {
                         ActionGroup {
                             ActionGroupPageSelector(
                                 selectedHomePage = moveTargetHomePage,
@@ -980,9 +1055,10 @@ internal fun AppActionDialog(
                         }
                     }
                 }
-                if (isFavorite || canUninstall) {
+                HomeLayoutLockAction(onDismiss)
+                if ((!locked && isFavorite) || canUninstall) {
                     ActionGroup {
-                        if (isFavorite) {
+                        if (!locked && isFavorite) {
                             ActionRow(
                                 text = tr("ホームから削除", "Remove from Home"),
                                 icon = Icons.Outlined.RemoveCircleOutline,
@@ -1001,6 +1077,7 @@ internal fun AppActionDialog(
                         }
                     }
                 }
+                if (locked) return@ActionSheet
                 // The page picked above (where to add, or where to move) is the one offered here.
                 val selectedPage = if (isFavorite) {
                     moveTargetHomePage.takeIf { currentHomePage != null }
@@ -1654,7 +1731,8 @@ internal fun WidgetActionDialog(
     onSetSize: (WidgetSizeChoice) -> Boolean,
     onRemove: () -> Boolean,
 ) {
-    var showSizes by remember { mutableStateOf(false) }
+    val locked = LocalHomeLayoutLocked.current
+    var showSizes by remember(locked) { mutableStateOf(false) }
     var moveTargetHomePage by rememberSaveable(label) {
         mutableIntStateOf(currentHomePage?.let { (it + 1) % homePageCount } ?: 0)
     }
@@ -1692,6 +1770,10 @@ internal fun WidgetActionDialog(
                     icon = Icons.Outlined.Settings,
                     onClick = onOpenSettings,
                 )
+            }
+            if (locked) {
+                ActionNote(tr("ホームの配置をロック中", "Home layout is locked"))
+                return@ActionSheet
             }
             ActionGroup {
                 ActionRow(
@@ -1832,6 +1914,10 @@ internal fun PinnedShortcutActionDialog(
                 icon = Icons.Outlined.Settings,
                 onClick = onOpenSettings,
             )
+        }
+        if (LocalHomeLayoutLocked.current) {
+            ActionNote(tr("ホームの配置をロック中", "Home layout is locked"))
+            return@ActionSheet
         }
         ActionGroup {
             ActionRow(
@@ -2067,6 +2153,10 @@ internal fun FolderActionDialog(
                     cursorColor = colors.selected,
                 ),
             )
+        }
+        if (LocalHomeLayoutLocked.current) {
+            ActionNote(tr("ホームの配置をロック中", "Home layout is locked"))
+            return@ActionSheet
         }
         ActionSection(tr("サイズ", "Size")) {
             ActionSizeChoiceGrid(

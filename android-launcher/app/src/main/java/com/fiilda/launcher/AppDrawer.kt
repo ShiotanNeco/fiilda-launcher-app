@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -77,6 +79,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -220,6 +223,7 @@ internal fun AppTile(
     onLongClick: (() -> Unit)? = null,
 ) {
     val isWindows8 = LocalLauncherTheme.current == LauncherTheme.WINDOWS_8
+    val displaySizing = LocalAppDisplaySizing.current
     val glassEnabled = LocalLauncherGlass.current.enabled
     val showNotificationBadges = LocalShowNotificationBadges.current
     val iconTileColor = Color(app.tileColorArgb.toLong() and 0xFFFF_FFFFL)
@@ -304,12 +308,14 @@ internal fun AppTile(
         size.isWideRow && cellSize != null -> Modifier.height(cellSize)
         else -> Modifier.aspectRatio(size.columnSpan.toFloat() / size.rowSpan.toFloat())
     }
-    val wideIconSize = fittedAppIconSizeDp(
+    val wideIconSize = displaySizing.fittedIconSizeDp(
         preferredDp = 63f,
         availableWidthDp = cellSize?.value ?: 63f,
         availableHeightDp = cellSize?.value ?: 63f,
         labelHeightDp = 0f,
-    ).dp
+    ).dp.let { fitted ->
+        cellSize?.let { fitted.coerceAtMost((it - 12.dp).coerceAtLeast(0.dp)) } ?: fitted
+    }
     val wideIconSidePadding = cellSize
         ?.let { ((it - wideIconSize) / 2).coerceAtLeast(6.dp) }
         ?: 12.dp
@@ -394,7 +400,8 @@ internal fun AppTile(
                         Text(
                             text = app.label,
                             color = tileContentColor,
-                            fontSize = homeAppTileLabelFontSizeSp(posture).sp,
+                            fontSize = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp,
+                            lineHeight = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp * AppLabelLineHeightRatio,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -468,13 +475,22 @@ internal fun AppTile(
             )
         } else {
             val showLabel = shouldRenderAppLabel(LocalShowAppLabels.current)
-            val labelFontSize = homeAppTileLabelFontSizeSp(posture).sp
-            val labelHeight = with(LocalDensity.current) { labelFontSize.toDp() } * AppLabelLineHeightRatio + 2.dp
+            val standardLabelSize = homeAppTileLabelFontSizeSp(posture).sp
+            val labelFontSize = displaySizing.labelSizeSp(standardLabelSize.value).sp
             BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val iconSize = fittedAppIconSizeDp(
+                val standardLabelHeight = if (showLabel) measuredAppLabelHeight(
+                    app.label, standardLabelSize, maxWidth, 1,
+                    androidx.compose.ui.text.TextStyle.Default, horizontalPadding = 2.dp,
+                ) + 2.dp else 0.dp
+                val labelHeight = if (showLabel) measuredAppLabelHeight(
+                    app.label, labelFontSize, maxWidth, 1,
+                    androidx.compose.ui.text.TextStyle.Default, horizontalPadding = 2.dp,
+                ) + 2.dp else 0.dp
+                val iconSize = displaySizing.fittedIconSizeDp(
                     preferredDp = if (size.rowSpan >= 2 && size.columnSpan >= 2) 87f else 63f,
                     availableWidthDp = maxWidth.value,
                     availableHeightDp = maxHeight.value,
+                    standardLabelHeightDp = if (showLabel) standardLabelHeight.value else 0f,
                     labelHeightDp = if (showLabel) labelHeight.value else 0f,
                 ).dp
                 Column(
@@ -487,7 +503,8 @@ internal fun AppTile(
                             text = app.label,
                             color = tileContentColor,
                             maxFontSize = labelFontSize,
-                            minFontSize = AppLabelMinFontSizeSp.sp,
+                            lineHeight = labelFontSize * AppLabelLineHeightRatio,
+                            minFontSize = displaySizing.labelSizeSp(AppLabelMinFontSizeSp.toFloat()).sp,
                             modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp),
                         )
                     }
@@ -583,7 +600,10 @@ private fun NotificationLiveTile(
     onNotificationClick: (ActiveNotificationSnapshot) -> Unit,
 ) {
     val fontScale = LocalDensity.current.fontScale
-    val adaptedCapacity = notificationTileCapacityForFontScale(size, fontScale)
+    val displaySizing = LocalAppDisplaySizing.current
+    val sizing = displaySizing.normalized()
+    val headerScale = maxOf(fontScale, fontScale * sizing.labelScale, sizing.iconScale)
+    val adaptedCapacity = notificationTileCapacityForFontScale(size, headerScale)
     val visible = notifications.take(adaptedCapacity)
     val rowMinHeight = when {
         fontScale >= 1.7f -> 38.dp
@@ -614,12 +634,13 @@ private fun NotificationLiveTile(
         ) {
             LauncherIcon(
                 app = app,
-                size = if (size.rowSpan >= 3 && size.columnSpan >= 2) 34.dp else 28.dp,
+                size = displaySizing.iconSizeDp(if (size.rowSpan >= 3 && size.columnSpan >= 2) 34f else 28f).dp,
             )
             Text(
                 text = app.label,
                 color = appContentColor,
-                fontSize = 11.sp,
+                fontSize = displaySizing.labelSizeSp(11f).sp,
+                lineHeight = displaySizing.labelSizeSp(11f).sp * AppLabelLineHeightRatio,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -759,7 +780,7 @@ private fun AppShortcutList(
             actionLabel = tr("アプリを開く", "Open app"),
             isAppLabel = true,
             onClick = onClick,
-            icon = { LauncherIcon(app = app, size = iconSize) },
+            icon = { fittedSize -> LauncherIcon(app = app, size = fittedSize) },
         )
         visible.forEach { shortcut ->
             AppShortcutCell(
@@ -772,11 +793,11 @@ private fun AppShortcutList(
                 description = tr("ショートカット、${shortcut.label}", "Shortcut, ${shortcut.label}"),
                 actionLabel = tr("ショートカットを開く", "Open shortcut"),
                 onClick = { onShortcutClick(shortcut) },
-                icon = {
+                icon = { fittedSize ->
                     ShortcutIcon(
                         shortcut = shortcut,
                         fallback = app,
-                        size = iconSize,
+                        size = fittedSize,
                     )
                 },
             )
@@ -811,7 +832,7 @@ private fun AppShortcutSplit(
             actionLabel = tr("アプリを開く", "Open app"),
             isAppLabel = true,
             onClick = onClick,
-            icon = { LauncherIcon(app = app, size = iconSize) },
+            icon = { fittedSize -> LauncherIcon(app = app, size = fittedSize) },
         )
     }
     val shortcutCell: @Composable (Modifier) -> Unit = { modifier ->
@@ -825,11 +846,11 @@ private fun AppShortcutSplit(
             description = tr("ショートカット、${shortcut.label}", "Shortcut, ${shortcut.label}"),
             actionLabel = tr("ショートカットを開く", "Open shortcut"),
             onClick = { onShortcutClick(shortcut) },
-            icon = {
+            icon = { fittedSize ->
                 ShortcutIcon(
                     shortcut = shortcut,
                     fallback = app,
-                    size = iconSize,
+                    size = fittedSize,
                 )
             },
         )
@@ -903,8 +924,8 @@ private fun LargeAppShortcutGrid(
                                 actionLabel = tr("アプリを開く", "Open app"),
                                 isAppLabel = true,
                                 onClick = onClick,
-                                icon = {
-                                    LauncherIcon(app = app, size = iconSize)
+                                icon = { fittedSize ->
+                                    LauncherIcon(app = app, size = fittedSize)
                                 },
                             )
                         }
@@ -920,11 +941,11 @@ private fun LargeAppShortcutGrid(
                                 description = tr("ショートカット、${shortcut.label}", "Shortcut, ${shortcut.label}"),
                                 actionLabel = tr("ショートカットを開く", "Open shortcut"),
                                 onClick = { onShortcutClick(shortcut) },
-                                icon = {
+                                icon = { fittedSize ->
                                     ShortcutIcon(
                                         shortcut = shortcut,
                                         fallback = app,
-                                        size = iconSize,
+                                        size = fittedSize,
                                     )
                                 },
                             )
@@ -967,7 +988,7 @@ private fun AppShortcutCell(
     actionLabel: String,
     isAppLabel: Boolean = false,
     onClick: () -> Unit,
-    icon: @Composable () -> Unit,
+    icon: @Composable (Dp) -> Unit,
 ) {
     val glassEnabled = LocalLauncherGlass.current.enabled
     Box(
@@ -998,21 +1019,35 @@ private fun AppShortcutCell(
             .padding(2.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            icon()
-            if (shouldRenderAppLabel(LocalShowAppLabels.current, isAppLabel)) {
-                Text(
-                    text = label,
-                    color = contentColor,
-                    fontSize = 10.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val displaySizing = LocalAppDisplaySizing.current
+            val showLabel = shouldRenderAppLabel(LocalShowAppLabels.current, isAppLabel)
+            val labelSize = displaySizing.labelSizeSp(10f).sp
+            val labelHeight = if (showLabel) measuredAppLabelHeight(
+                label, labelSize, maxWidth, 2, androidx.compose.material3.LocalTextStyle.current,
+            ) else 0.dp
+            val fittedSize = minOf(
+                displaySizing.iconSizeDp(iconSize.value).dp,
+                maxWidth,
+                (maxHeight - labelHeight).coerceAtLeast(0.dp),
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                icon(fittedSize)
+                if (showLabel) {
+                    Text(
+                        text = label,
+                        color = contentColor,
+                        fontSize = labelSize,
+                        lineHeight = labelSize * AppLabelLineHeightRatio,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
@@ -1159,14 +1194,6 @@ internal fun AppDrawer(
             }
         }
     }
-    val drawerTrailingPadding = if (posture == Posture.INNER_LANDSCAPE) {
-        WindowInsets.systemBars
-            .union(WindowInsets.displayCutout)
-            .asPaddingValues()
-            .calculateBottomPadding()
-    } else {
-        0.dp
-    }
     val drawerTopPadding = WindowInsets.safeDrawing
         .only(WindowInsetsSides.Top)
         .asPaddingValues()
@@ -1226,27 +1253,16 @@ internal fun AppDrawer(
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
     ) {
-        // adjustNothing leaves the IME over the root, so lift search above it.
-        val drawerImeBottomPadding = WindowInsets.ime
+        // Keep the resting bar height as a minimum while reading animated IME insets in layout.
+        val searchBottomInsets = WindowInsets.ime
+            .union(WindowInsets.systemBars)
+            .union(WindowInsets.displayCutout)
+            .union(WindowInsets(bottom = navigationBottomPadding))
+            .only(WindowInsetsSides.Bottom)
+        val gridContentPadding = searchBottomInsets
+            .add(WindowInsets(bottom = if (searchFieldVisible) 64.dp else 8.dp))
             .asPaddingValues()
-            .calculateBottomPadding()
-        val searchBottomPadding = 8.dp + maxOf(
-            drawerImeBottomPadding,
-            navigationBottomPadding,
-            drawerTrailingPadding,
-        )
-        // A hidden field leaves only the insets it would have sat above.
-        val searchOccupiedHeight = if (searchFieldVisible) {
-            48.dp + searchBottomPadding
-        } else {
-            searchBottomPadding - 8.dp
-        }
-        val gridBottomPadding = 8.dp + searchOccupiedHeight
-        val emptyPanelMinHeight = (
-            maxHeight -
-                with(LocalDensity.current) { drawerHeaderHeightPx.toDp() } -
-                3.dp - 8.dp - searchOccupiedHeight
-            ).coerceAtLeast(0.dp)
+        val drawerViewportHeight = maxHeight
         Box(Modifier.fillMaxSize().then(swipeToHome)) {
             LazyVerticalGrid(
                 modifier = Modifier
@@ -1255,7 +1271,7 @@ internal fun AppDrawer(
                     .then(drawerGestureObserver),
                 columns = GridCells.Fixed(columns),
                 state = drawerGridState,
-                contentPadding = PaddingValues(bottom = gridBottomPadding),
+                contentPadding = gridContentPadding,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -1327,7 +1343,23 @@ internal fun AppDrawer(
                             text = tr("一致するアプリはありません", "No matching apps"),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = if (query.isBlank()) emptyPanelMinHeight else 96.dp),
+                                .layout { measurable, constraints ->
+                                    val minHeight = if (query.isBlank()) {
+                                        drawerViewportHeight.roundToPx() - drawerHeaderHeightPx -
+                                            3.dp.roundToPx() -
+                                            gridContentPadding.calculateBottomPadding().roundToPx()
+                                    } else {
+                                        96.dp.roundToPx()
+                                    }
+                                    val placeable = measurable.measure(
+                                        constraints.copy(
+                                            minHeight = minHeight.coerceIn(
+                                                constraints.minHeight, constraints.maxHeight,
+                                            ),
+                                        ),
+                                    )
+                                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                                },
                         )
                     }
                 } else {
@@ -1429,7 +1461,8 @@ internal fun AppDrawer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = searchBottomPadding)
+                .windowInsetsPadding(searchBottomInsets)
+                .padding(bottom = 8.dp)
                 .then(
                     if (posture == Posture.INNER_LANDSCAPE) {
                         // The wide list always shows search; on the way out it leaves first.

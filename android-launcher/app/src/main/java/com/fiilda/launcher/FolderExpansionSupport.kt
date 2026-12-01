@@ -18,7 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -231,6 +233,7 @@ private fun Modifier.folderSheetDismissGesture(
  * geometry. Member edits are callback based: the launcher root remains the only owner of
  * favorites, folders, and the canonical home layout.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FolderExpansionOverlay(
     session: FolderExpansionSession,
@@ -267,10 +270,7 @@ internal fun FolderExpansionOverlay(
         // The regular sheet stays visually anchored near the bottom instead of filling most of
         // the home surface for a small folder. When the IME is visible, allow the taller bound so
         // the editor and action row still have a reachable viewport above the keyboard.
-        val imeBottomPadding = WindowInsets.ime
-            .asPaddingValues()
-            .calculateBottomPadding()
-        val sheetMaxHeight = maxHeight * if (imeBottomPadding > 0.dp) {
+        val sheetMaxHeight = maxHeight * if (WindowInsets.isImeVisible) {
             FolderSheetImeMaxHeightFraction
         } else {
             FolderSheetDefaultMaxHeightFraction
@@ -334,7 +334,8 @@ private fun FolderSheetSurface(
     val sheetDragOffset = remember(session.folder.id) { mutableStateOf(0f) }
     val dismissThresholdPx = with(density) { 96.dp.toPx() }
     var sheetHeightPx by remember(session.folder.id) { mutableStateOf(0) }
-    var mode by remember(session.folder.id) { mutableStateOf(FolderSheetMode.VIEW) }
+    val layoutLocked = LocalHomeLayoutLocked.current
+    var mode by remember(session.folder.id, layoutLocked) { mutableStateOf(FolderSheetMode.VIEW) }
     var draftName by rememberSaveable(session.folder.id) { mutableStateOf(session.folder.name) }
     var selectedIds by remember(session.folder.id) {
         mutableStateOf<Set<String>>(emptySet())
@@ -419,10 +420,8 @@ private fun FolderSheetSurface(
                 .widthIn(max = FolderSheetMaxWidthDp.dp)
                 .align(Alignment.Center)
                 .windowInsetsPadding(
-                    // MainActivity uses edge-to-edge with adjustNothing, so the sheet must
-                    // consume whichever bottom inset is larger: the navigation bar or the IME.
-                    // Applying their union once keeps the edit actions above the keyboard without
-                    // stacking both paddings.
+                    // Edge-to-edge delivers both insets; consume their maximum once so the
+                    // edit actions stay above the keyboard without stacking both paddings.
                     WindowInsets.navigationBars
                         .union(WindowInsets.ime)
                         .only(WindowInsetsSides.Bottom),
@@ -452,11 +451,13 @@ private fun FolderSheetSurface(
                         onWorkingOrderChanged = { workingOrder = it },
                         modifier = Modifier.weight(1f),
                     )
-                    FolderSheetActions(
-                        palette = palette,
-                        onAdd = { selectedIds = emptySet(); mode = FolderSheetMode.ADD },
-                        onEdit = { draftName = session.folder.name; mode = FolderSheetMode.EDIT },
-                    )
+                    if (!layoutLocked) {
+                        FolderSheetActions(
+                            palette = palette,
+                            onAdd = { selectedIds = emptySet(); mode = FolderSheetMode.ADD },
+                            onEdit = { draftName = session.folder.name; mode = FolderSheetMode.EDIT },
+                        )
+                    }
                 }
                 FolderSheetMode.ADD -> {
                     val currentMembers = apps.mapTo(linkedSetOf(), ::favoriteId)
@@ -639,7 +640,7 @@ private fun FolderMemberGrid(
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(86.dp)
@@ -737,7 +738,10 @@ private fun FolderMemberGrid(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    FolderAppIcon(app, shortcutCellIconSizeDp().dp)
+                    FolderAppIcon(
+                        app,
+                        minOf(LocalAppDisplaySizing.current.iconSizeDp(shortcutCellIconSizeDp().toFloat()).dp, maxWidth, maxHeight),
+                    )
                     if (editable) {
                         Icon(
                             imageVector = Icons.Filled.DragHandle,
@@ -752,8 +756,10 @@ private fun FolderMemberGrid(
                 Text(
                     text = app.label,
                     color = palette.ink,
-                    fontSize = homeAppTileLabelFontSizeSp(posture).sp,
+                    fontSize = LocalAppDisplaySizing.current.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp,
+                    lineHeight = LocalAppDisplaySizing.current.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp * AppLabelLineHeightRatio,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 2.dp),
                 )
                 if (editable) {
@@ -798,7 +804,7 @@ private fun FolderAddGrid(
         items(apps, key = ::favoriteId) { app ->
             val id = favoriteId(app)
             val selected = id in selectedIds
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(102.dp)
@@ -813,9 +819,19 @@ private fun FolderAddGrid(
                     },
                 contentAlignment = Alignment.Center,
             ) {
+                val displaySizing = LocalAppDisplaySizing.current
+                val labelSize = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp
+                val labelHeight = measuredAppLabelHeight(
+                    app.label, labelSize, maxWidth, 1, androidx.compose.material3.LocalTextStyle.current,
+                )
+                val iconSize = minOf(
+                    displaySizing.iconSizeDp(shortcutCellIconSizeDp().toFloat()).dp,
+                    maxWidth,
+                    (maxHeight - labelHeight).coerceAtLeast(0.dp),
+                )
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(contentAlignment = Alignment.TopEnd) {
-                        FolderAppIcon(app, shortcutCellIconSizeDp().dp)
+                        FolderAppIcon(app, iconSize)
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
@@ -828,8 +844,10 @@ private fun FolderAddGrid(
                     Text(
                         text = app.label,
                         color = palette.ink,
-                        fontSize = homeAppTileLabelFontSizeSp(posture).sp,
+                        fontSize = labelSize,
+                        lineHeight = labelSize * AppLabelLineHeightRatio,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -944,7 +962,12 @@ internal fun FolderTile(
                 },
             ),
     ) {
-        val tileIconSize = (maxWidth / 3f * 0.66f).coerceIn(12.dp, 34.dp)
+        val standardIconSize = (maxWidth / 3f * 0.66f).coerceIn(12.dp, 34.dp)
+        val tileIconSize = minOf(
+            LocalAppDisplaySizing.current.iconSizeDp(standardIconSize.value).dp,
+            ((maxWidth - 10.dp) / 3f).coerceAtLeast(0.dp),
+            ((maxHeight - 10.dp) / 3f).coerceAtLeast(0.dp),
+        )
         FolderTileGrid(
             folder = folder,
             apps = apps,

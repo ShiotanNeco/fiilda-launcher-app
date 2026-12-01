@@ -92,6 +92,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
@@ -233,6 +234,9 @@ internal fun FiiLDALauncher(
     // The last committed order is intentionally separate from the live drag preview so a cancel
     // after a posture change or app-area drop can restore the persisted snapshot exactly.
     var persistedWideHomeOrder by remember { mutableStateOf(emptyList<String>()) }
+    var autoAddInstalledAppsSince by remember { mutableStateOf(readAutoAddInstalledAppsSince(context)) }
+    val homeLayoutLocked = LocalHomeLayoutLocked.current
+    var autoAddSettingPending by remember { mutableStateOf(false) }
     var selectedHomePage by rememberSaveable { mutableIntStateOf(0) }
     var navigationBarHeightPx by remember { mutableIntStateOf(0) }
     // Narrow page ownership to restore when the wide canvas returns to a pager posture. This is
@@ -281,6 +285,7 @@ internal fun FiiLDALauncher(
     var drawerSearchOpen by remember { mutableStateOf(false) }
     var drawerSearchFocusRequest by remember { mutableIntStateOf(0) }
     var selectedPackage by remember { mutableStateOf<String?>(null) }
+    var backgroundMenuPage by remember { mutableStateOf<Int?>(null) }
     var actionApp by remember { mutableStateOf<LaunchableApp?>(null) }
     var actionAppHomePage by remember { mutableStateOf<Int?>(null) }
     var actionAppPresentation by remember { mutableStateOf(HomeSizePresentation.NARROW) }
@@ -316,11 +321,18 @@ internal fun FiiLDALauncher(
     var showWidgetSelector by remember { mutableStateOf(false) }
     var preferredWidgetPackage by remember { mutableStateOf<String?>(null) }
     var widgetPickerHomePage by remember { mutableIntStateOf(0) }
+
+    fun openWidgetPicker(homePage: Int, preferredPackage: String? = null) {
+        preferredWidgetPackage = preferredPackage
+        widgetPickerHomePage = homePage.coerceIn(0, homePages.count - 1)
+        showWidgetSelector = true
+    }
     var externalWidgetRefreshToken by remember { mutableStateOf(0) }
     var latestWidgetResultId by remember { mutableStateOf<Int?>(null) }
     var latestWidgetResultHomePage by remember { mutableIntStateOf(0) }
     var latestWidgetResultAcknowledgement by remember { mutableStateOf<(() -> Unit)?>(null) }
     var launcherStateLoaded by remember { mutableStateOf(false) }
+    var backupReloadToken by remember { mutableStateOf(0) }
     val launcherView = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -538,6 +550,10 @@ internal fun FiiLDALauncher(
 
     fun changeHomePages(removedPage: Int? = null, onFinished: (Int?) -> Unit) {
         if (homePageChangePending) return
+        if (readHomeLayoutLocked(context)) {
+            onFinished(null)
+            return
+        }
         val current = currentHomeLayout()
         val updated = if (removedPage == null) addHomePage(current) else removeHomePage(current, removedPage)
         if (updated == null) {
@@ -659,7 +675,7 @@ internal fun FiiLDALauncher(
     // without replaying the persisted home/favorite migration. The first completed pass also
     // performs the complete launcher-state load; subsequent passes intentionally update only the
     // app catalog.
-    LaunchedEffect(queriedApps, lifecycleRefreshToken) {
+    LaunchedEffect(queriedApps, lifecycleRefreshToken, backupReloadToken) {
         val apps = queriedApps ?: return@LaunchedEffect
         installedApps = apps
         if (launcherStateLoaded) return@LaunchedEffect
@@ -795,6 +811,47 @@ internal fun FiiLDALauncher(
             needsCanonicalMigration = needsCanonicalMigration,
             migrationCommitted = migrationCommitted,
         )
+    }
+
+    LaunchedEffect(queriedApps, launcherStateLoaded, autoAddInstalledAppsSince, homeLayoutLocked) {
+        val apps = queriedApps ?: return@LaunchedEffect
+        if (homeLayoutLocked || !launcherStateLoaded || autoAddInstalledAppsSince <= 0L) return@LaunchedEffect
+        val enabledSince = autoAddInstalledAppsSince
+        val handled = withContext(Dispatchers.IO) { readAutoAddedAppInstallations(context) }
+        if (computeInstalledAppsHomeAddition(apps, enabledSince, handled, favoriteIds, currentHomeLayout()) == null) {
+            return@LaunchedEffect
+        }
+        // Finish publishing a successful save even if another catalog result cancels this effect.
+        withContext(NonCancellable) {
+            while (true) {
+                val originalLayout = currentHomeLayout()
+                val originalFavorites = favoriteIds
+                val addition = computeInstalledAppsHomeAddition(
+                    apps, enabledSince, handled, originalFavorites, originalLayout,
+                ) ?: break
+                val committed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        persistHomeLayoutTransaction(
+                            context = context,
+                            layout = addition.layout,
+                            favoriteIds = addition.favoriteIds,
+                            expectedLayout = originalLayout,
+                            autoAddedAppInstallations = addition.installations,
+                        )
+                    }.getOrDefault(false)
+                }
+                // A user edit can win while IO is running. Merge into that board and retry,
+                // keeping the original installation candidates until they are visible in state.
+                if (currentHomeLayout() != originalLayout || favoriteIds != originalFavorites) continue
+                if (committed) {
+                    favoriteIds = addition.favoriteIds
+                    applyCommittedHomeLayout(addition.layout)
+                } else if (!readHomeLayoutLocked(context)) {
+                    Toast.makeText(context, tr("新しいアプリの追加を保存できませんでした", "Couldn't save new apps to Home"), Toast.LENGTH_SHORT).show()
+                }
+                break
+            }
+        }
     }
 
     LaunchedEffect(queriedPinnedShortcuts, lifecycleRefreshToken, launcherStateLoaded) {
@@ -1922,6 +1979,17 @@ internal fun FiiLDALauncher(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (page == LauncherPage.HOME && !showSettingsScreen && folderExpansionSession == null) {
+                        Modifier.homeBackgroundMenu(currentPosture) {
+                            backgroundMenuPage = if (currentPosture == Posture.INNER_LANDSCAPE) {
+                                wideHomeOwnerPage
+                            } else {
+                                homePagerState.currentPage
+                            }
+                        }
+                    } else Modifier,
+                )
                 .padding(horizontal = LauncherHorizontalMargin),
         ) {
             BoxWithPosture(
@@ -2687,6 +2755,32 @@ internal fun FiiLDALauncher(
         }
     }
 
+    backgroundMenuPage?.let { targetPage ->
+        HomePageActionDialog(
+            page = targetPage.coerceIn(0, homePages.count - 1),
+            homePageCount = homePages.count,
+            homePageChangePending = homePageChangePending,
+            onDismiss = { backgroundMenuPage = null },
+            onOpenSettings = {
+                backgroundMenuPage = null
+                showSettingsScreen = true
+            },
+            onAddWidget = {
+                backgroundMenuPage = null
+                openWidgetPicker(targetPage)
+            },
+            onAddHomePage = {
+                changeHomePages { added ->
+                    if (added != null) {
+                        if (currentPosture == Posture.INNER_LANDSCAPE) wideHomeOwnerPage = added
+                        backgroundMenuPage = null
+                    }
+                }
+            },
+            onRemoveHomePage = { removed, done -> changeHomePages(removed, done) },
+        )
+    }
+
     actionApp?.let { app ->
         val actionAppId = favoriteId(app)
         val currentActionAppHomePage = currentHomeLayout()
@@ -2750,9 +2844,7 @@ internal fun FiiLDALauncher(
                 }
             },
             onAddWidget = { targetHomePage ->
-                preferredWidgetPackage = app.packageName
-                widgetPickerHomePage = targetHomePage.coerceIn(0, homePages.count - 1)
-                showWidgetSelector = true
+                openWidgetPicker(targetHomePage, app.packageName)
                 true
             },
         )
@@ -2953,7 +3045,33 @@ internal fun FiiLDALauncher(
 
     if (showSettingsScreen) {
         SettingsScreen(
+            previewApps = installedApps,
+            posture = currentPosture,
             searchController = drawerSearchController,
+            autoAddInstalledApps = autoAddInstalledAppsSince > 0L,
+            onAutoAddInstalledAppsChange = { enabled ->
+                if (!autoAddSettingPending && enabled != (autoAddInstalledAppsSince > 0L)) {
+                    autoAddSettingPending = true
+                    val enabledSince = if (enabled) System.currentTimeMillis().coerceAtLeast(1L) else 0L
+                    homePageScope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching { saveAutoAddInstalledAppsSince(context, enabledSince) }.getOrDefault(false)
+                        }
+                        autoAddSettingPending = false
+                        if (saved) {
+                            autoAddInstalledAppsSince = enabledSince
+                        } else {
+                            Toast.makeText(context, tr("自動追加の設定を保存できませんでした", "Couldn't save the automatic addition setting"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onBackupRestored = {
+                webLinks = readWebLinks(context)
+                autoAddInstalledAppsSince = readAutoAddInstalledAppsSince(context)
+                launcherStateLoaded = false
+                backupReloadToken++
+            },
             onBack = { showSettingsScreen = false },
         )
     }

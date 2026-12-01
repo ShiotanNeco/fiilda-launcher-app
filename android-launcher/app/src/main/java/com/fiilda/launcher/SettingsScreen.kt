@@ -1,6 +1,8 @@
 package com.fiilda.launcher
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.Context
@@ -8,6 +10,11 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -78,20 +86,24 @@ import androidx.compose.ui.zIndex
 private enum class SettingsPage(val icon: Int) {
     SEARCH(R.drawable.ms_search),
     DISPLAY(R.drawable.ms_display_settings),
+    SIZING(R.drawable.ms_display_settings),
     THEME(R.drawable.ms_palette),
     ROTATION(R.drawable.ms_autorenew),
     NOTIFICATIONS(R.drawable.ms_notifications),
     GLASS(R.drawable.ms_blur_on),
+    BACKUP(R.drawable.ms_description),
     DEVICE(R.drawable.ms_smartphone),
     ABOUT(R.drawable.ms_info);
 
     val title: String get() = when (this) {
         SEARCH -> tr("検索", "Search")
         DISPLAY -> tr("表示", "Display")
+        SIZING -> tr("アイコンと文字のサイズ", "Icon and label size")
         THEME -> tr("テーマ", "Theme")
         ROTATION -> tr("テーマローテーション", "Theme rotation")
         NOTIFICATIONS -> tr("通知", "Notifications")
         GLASS -> tr("ガラス", "Glass")
+        BACKUP -> tr("バックアップと復元", "Backup & restore")
         DEVICE -> tr("端末の設定", "Device settings")
         ABOUT -> tr("ランチャー情報", "About")
     }
@@ -99,10 +111,12 @@ private enum class SettingsPage(val icon: Int) {
     val summary: String get() = when (this) {
         SEARCH -> tr("検索対象・ファイルとフォルダ", "Search sources, files and folders")
         DISPLAY -> tr("アプリ名・横スクロールの配置・アニメーション", "App names, sideways layout and animation")
+        SIZING -> tr("プレビューを見ながらサイズを調整", "Adjust sizes with a preview")
         THEME -> tr("テーマの選択・システムの明暗との連動", "Theme selection and system light/dark mode")
         ROTATION -> tr("切替間隔・自動で切り替えるテーマ", "Timing and themes to cycle through")
         NOTIFICATIONS -> tr("通知件数バッジ・通知へのアクセス", "Notification badges and access")
         GLASS -> tr("壁紙・透明度", "Wallpaper and transparency")
+        BACKUP -> tr("ホーム配置と設定の保存・復元", "Save and restore Home layout and settings")
         DEVICE -> tr("ホームアプリの選択", "Choose your Home app")
         ABOUT -> tr("バージョン・使い方", "Version and introduction")
     }
@@ -132,12 +146,22 @@ private const val PrivacyPolicyUrl = "https://shiotanneco.github.io/fiilda-launc
 
 @Composable
 internal fun SettingsScreen(
+    previewApps: List<LaunchableApp>,
+    posture: Posture,
     searchController: DrawerSearchController,
+    autoAddInstalledApps: Boolean,
+    onAutoAddInstalledAppsChange: (Boolean) -> Unit,
+    onBackupRestored: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     SettingsMaterialTheme {
         SettingsScreenContent(
+            previewApps = previewApps,
+            posture = posture,
             searchController = searchController,
+            autoAddInstalledApps = autoAddInstalledApps,
+            onAutoAddInstalledAppsChange = onAutoAddInstalledAppsChange,
+            onBackupRestored = onBackupRestored,
             onBack = onBack,
         )
     }
@@ -146,7 +170,12 @@ internal fun SettingsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreenContent(
+    previewApps: List<LaunchableApp>,
+    posture: Posture,
     searchController: DrawerSearchController,
+    autoAddInstalledApps: Boolean,
+    onAutoAddInstalledAppsChange: (Boolean) -> Unit,
+    onBackupRestored: () -> Unit,
     onBack: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
@@ -164,6 +193,7 @@ private fun SettingsScreenContent(
     val showNotificationBadges = LocalShowNotificationBadges.current
     val changeNotificationBadges = LocalShowNotificationBadgesChanger.current
     val separateWideHomeOrder = LocalSeparateWideHomeOrder.current
+    val homeLayoutLocked = LocalHomeLayoutLocked.current
     val changeSeparateWideHomeOrder = LocalSeparateWideHomeOrderChanger.current
     val reduceMotion = LocalReduceMotion.current
     val changeReduceMotion = LocalReduceMotionChanger.current
@@ -245,6 +275,49 @@ private fun SettingsScreenContent(
         themeRotation = updated
     }
     val showOnboarding = LocalShowOnboarding.current
+    val glassWallpaperController = LocalGlassWallpaperController.current
+    val backupScope = rememberCoroutineScope()
+    var backupBusy by remember { mutableStateOf(false) }
+    var pendingRestoreBackup by remember { mutableStateOf<LauncherBackupPayload?>(null) }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null || backupBusy) return@rememberLauncherForActivityResult
+        backupBusy = true
+        backupScope.launch {
+            val exported = withContext(Dispatchers.IO) {
+                exportLauncherBackupToUri(context, uri)
+            }
+            backupBusy = false
+            Toast.makeText(
+                context,
+                if (exported) {
+                    tr("バックアップを保存しました", "Backup saved")
+                } else {
+                    tr("バックアップを保存できませんでした", "Couldn't save the backup")
+                },
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null || backupBusy) return@rememberLauncherForActivityResult
+        backupBusy = true
+        backupScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                readLauncherBackupFromUri(context, uri)
+            }
+            backupBusy = false
+            when (result) {
+                is LauncherBackupParseResult.Success -> pendingRestoreBackup = result.payload
+                is LauncherBackupParseResult.Failure -> {
+                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     val sections = listOf(
         SettingsSection(
             page = SettingsPage.ABOUT,
@@ -285,6 +358,21 @@ private fun SettingsScreenContent(
             title = tr("表示", "Display"),
             rows = listOf(
                 SettingsRow(
+                    title = tr("ホームの配置をロック", "Lock Home layout"),
+                    summary = tr("アプリやウィジェットの追加、移動、サイズ変更、削除を止めます", "Prevents adding, moving, resizing or removing Home items"),
+                    selected = homeLayoutLocked,
+                    isToggle = true,
+                    onValueChange = { editHomeLayoutLock(context, it).apply() },
+                ),
+                SettingsRow(
+                    title = tr("新しいアプリをホームに追加", "Add new apps to Home"),
+                    summary = tr("オンの間にインストールしたアプリをホーム1の末尾に自動追加します", "Automatically adds apps installed while this is on to the end of Home 1"),
+                    value = if (autoAddInstalledApps) tr("オン", "On") else tr("オフ", "Off"),
+                    selected = autoAddInstalledApps,
+                    isToggle = true,
+                    onValueChange = onAutoAddInstalledAppsChange,
+                ),
+                SettingsRow(
                     title = tr("アプリ名を表示", "Show app names"),
                     summary = tr("ホームとアプリ一覧でアプリ名を表示します", "Shows app names on Home and in the app list"),
                     value = if (showAppLabels) tr("オン", "On") else tr("オフ", "Off"),
@@ -298,7 +386,7 @@ private fun SettingsScreenContent(
                     value = if (separateWideHomeOrder) tr("オン", "On") else tr("オフ", "Off"),
                     selected = separateWideHomeOrder,
                     isToggle = true,
-                    onValueChange = ::setSeparateWideHomeOrder,
+                    onValueChange = if (homeLayoutLocked) null else ::setSeparateWideHomeOrder,
                 ),
                 SettingsRow(
                     title = tr("アニメーション効果を減らす", "Reduce animation"),
@@ -427,6 +515,51 @@ private fun SettingsScreenContent(
                 ),
             ),
         ),
+        SettingsSection(
+            page = SettingsPage.BACKUP,
+            title = tr("バックアップと復元", "Backup & restore"),
+            rows = listOf(
+                SettingsRow(
+                    title = tr("バックアップを保存", "Save backup"),
+                    summary = tr("ホームの配置・フォルダ・Webリンク・テーマや表示設定をJSONファイルに保存します", "Saves Home layout, folders, web links, theme, and display settings to a JSON file"),
+                    onClick = {
+                        if (!backupBusy) {
+                            runCatching { exportBackupLauncher.launch(defaultBackupFileName()) }
+                                .onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        tr("ファイルの保存画面を開けませんでした", "Couldn't open the file picker"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                        }
+                    },
+                ),
+                SettingsRow(
+                    title = tr("バックアップから復元", "Restore from backup"),
+                    summary = tr("保存したJSONファイルからホームの配置と設定を復元します", "Restores Home layout and settings from a saved JSON file"),
+                    onClick = {
+                        if (!backupBusy) {
+                            runCatching {
+                                importBackupLauncher.launch(
+                                    arrayOf("application/json", "text/plain", "*/*"),
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    tr("ファイルの選択画面を開けませんでした", "Couldn't open the file picker"),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ),
+                SettingsRow(
+                    title = tr("含まれないデータ", "Not included"),
+                    summary = tr("外部ウィジェット、ピン留めショートカット、写真・動画、ガラスの壁紙画像、検索フォルダは端末固有のため含まれません", "External widgets, pinned shortcuts, photos/videos, Glass wallpaper images, and search folders are device-specific and not included"),
+                ),
+            ),
+        ),
     )
     val displayedSections = if (currentTheme.isGlass || page == SettingsPage.GLASS) {
         sections + SettingsSection(
@@ -512,7 +645,13 @@ private fun SettingsScreenContent(
             },
         ) { innerPadding ->
             pageStates.SaveableStateProvider(page?.name ?: "settings-overview") {
-                Column(
+                if (page == SettingsPage.SIZING) {
+                    Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + settingsTrailingPadding)) {
+                        AppDisplaySizingSettings(previewApps, posture)
+                    }
+                } else Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -544,6 +683,77 @@ private fun SettingsScreenContent(
                 }
             }
         }
+    }
+    pendingRestoreBackup?.let { payload ->
+        val exportedAtText = payload.exportedAtMillis
+            .takeIf { it > 0L }
+            ?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
+        val summaryLines = buildList {
+            if (exportedAtText != null) {
+                add(tr("作成日時：$exportedAtText", "Created: $exportedAtText"))
+            }
+            add(
+                tr(
+                    "ホーム：${payload.home.layout.pageCount}ページ・アプリ${payload.home.favoriteIds.size}件・フォルダ${payload.home.folders.size}件・Webリンク${payload.home.webLinks.size}件",
+                    "Home: ${payload.home.layout.pageCount} pages, ${payload.home.favoriteIds.size} apps, ${payload.home.folders.size} folders, ${payload.home.webLinks.size} web links",
+                ),
+            )
+            add(tr("テーマ：${payload.settings.theme.displayName}", "Theme: ${payload.settings.theme.displayName}"))
+            add("")
+            add(
+                tr(
+                    "現在のホーム配置と設定を上書きします。外部ウィジェットや写真・動画は残ります。",
+                    "This replaces your current Home layout and settings. External widgets and photos/videos are kept.",
+                ),
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { if (!backupBusy) pendingRestoreBackup = null },
+            title = { Text(tr("バックアップから復元", "Restore from backup")) },
+            text = { Text(summaryLines.joinToString("\n")) },
+            confirmButton = {
+                TextButton(
+                    enabled = !backupBusy,
+                    onClick = {
+                        backupBusy = true
+                        backupScope.launch {
+                            val restored = withContext(Dispatchers.IO) {
+                                restoreLauncherBackup(context, payload)
+                            }
+                            backupBusy = false
+                            pendingRestoreBackup = null
+                            if (restored) {
+                                glassWallpaperController?.reloadPreferences()
+                                searchController.refresh()
+                                themeRotation = readThemeRotationConfig(context)
+                                onBackupRestored()
+                                Toast.makeText(
+                                    context,
+                                    tr("バックアップを復元しました", "Backup restored"),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    tr("バックアップを復元できませんでした", "Couldn't restore the backup"),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(tr("復元", "Restore"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !backupBusy,
+                    onClick = { pendingRestoreBackup = null },
+                ) {
+                    Text(tr("キャンセル", "Cancel"))
+                }
+            },
+        )
     }
     editingLightTheme?.let { isLight ->
         val selectedTheme = if (isLight) systemThemeConfig.lightTheme else systemThemeConfig.darkTheme
@@ -777,6 +987,7 @@ private fun SettingsRowContent(row: SettingsRow) {
                 row.isToggle -> {
                     Switch(
                         checked = row.selected,
+                        enabled = row.onValueChange != null,
                         onCheckedChange = null,
                         modifier = Modifier.clearAndSetSemantics {},
                     )
