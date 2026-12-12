@@ -87,7 +87,12 @@ internal data class HomeFolder(
     val name: String = tr("フォルダ", "Folder"),
     val memberIds: List<String> = emptyList(),
     val size: HomeFolderSize = HomeFolderSize.SMALL,
-)
+    val showLabel: Boolean = false,
+    val coverId: String? = null,
+) {
+    // A missing or still-loading cover must never reveal the apps underneath.
+    val showsPreview: Boolean get() = coverId == null
+}
 
 internal enum class HomeFolderSize(
     val columnSpan: Int,

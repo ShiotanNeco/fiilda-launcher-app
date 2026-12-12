@@ -1,10 +1,27 @@
 package dev.glasslab.glass
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlassParametersTest {
+    @Test
+    fun scrollingHeaderAndSheetResolveTheSameOpticsAtDifferentSizes() {
+        val style = GlassStyle(blurRadius = 11.dp, refraction = 17.dp, tintAlpha = 0.75f)
+        val header = style.parametersFor(900f, 130f, 2.5f, 26f)
+        val sheet = style.parametersFor(980f, 1200f, 2.5f, 32f)
+        assertEquals(sheet.copy(cornerPx = header.cornerPx), header)
+        assertEquals(27.5f, header.blurPx, 0f)
+        assertEquals(42.5f, header.refractionPx, 0f)
+        assertEquals(0.27f, header.tintAlpha, 0.0001f)
+        val clear = style.copy(blurRadius = 0.dp, refraction = 0.dp, tintAlpha = 0f)
+            .parametersFor(900f, 130f, 2.5f, 26f)
+        assertEquals(0f, clear.blurPx, 0f)
+        assertEquals(0f, clear.refractionPx, 0f)
+        assertEquals(0f, clear.tintAlpha, 0f)
+    }
+
     @Test
     fun capturePaddingCoversBlurAndDisplacementAtMultipleDensities() {
         for (density in listOf(1f, 1.5f, 2.625f, 3.5f)) {

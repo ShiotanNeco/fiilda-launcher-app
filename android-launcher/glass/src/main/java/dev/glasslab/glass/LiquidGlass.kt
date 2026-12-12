@@ -367,15 +367,11 @@ fun Modifier.glassSurface(
         )
         .clip(shape)
         .drawWithCache {
-            val parameters = resolveGlassParameters(
+            val parameters = style.parametersFor(
                 width = size.width,
                 height = size.height,
                 density = density,
-                blurDp = style.blurRadius.value,
-                refractionDp = style.refraction.value,
-                tintAlpha = style.tintAlpha,
                 cornerDp = safeCorner.value,
-                clear = style.variant == GlassVariant.Clear,
             )
             val padding = parameters.paddingPx.toFloat()
             val patchSize = IntSize(

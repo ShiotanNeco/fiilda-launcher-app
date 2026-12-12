@@ -133,11 +133,10 @@ internal fun canonicalizeHomeFolders(folders: List<HomeFolder>): List<HomeFolder
         if (members.isEmpty()) {
             return@mapNotNull null
         }
-        HomeFolder(
+        folder.copy(
             id = id,
             name = sanitizeHomeFolderName(folder.name),
             memberIds = members,
-            size = folder.size,
         )
     }
 }
@@ -161,6 +160,8 @@ internal fun serializeHomeFolders(folders: List<HomeFolder>): String = HomeFolde
             encodeFolderText(folder.name),
             folder.size.name,
             folder.memberIds.joinToString(FolderMemberSeparator, transform = ::encodeFolderText),
+            folder.showLabel.toString(),
+            folder.coverId.orEmpty(),
         ).joinToString(FolderFieldSeparator)
     }
 
@@ -171,7 +172,8 @@ internal fun parseHomeFolders(raw: String?): List<HomeFolder>? {
     if (payload.isEmpty()) return emptyList()
     return payload.split(FolderRecordSeparator).map { record ->
         val fields = record.split(FolderFieldSeparator)
-        if (fields.size != 4) return null
+        // Existing folders have no label or cover fields.
+        if (fields.size != 4 && fields.size != 6) return null
         val id = decodeFolderText(fields[0]) ?: return null
         val name = decodeFolderText(fields[1]) ?: return null
         val size = runCatching { HomeFolderSize.valueOf(fields[2]) }.getOrNull() ?: return null
@@ -180,7 +182,14 @@ internal fun parseHomeFolders(raw: String?): List<HomeFolder>? {
         } else {
             fields[3].split(FolderMemberSeparator).map { decodeFolderText(it) ?: return null }
         }
-        HomeFolder(id = id, name = name, memberIds = members, size = size)
+        HomeFolder(
+            id = id,
+            name = name,
+            memberIds = members,
+            size = size,
+            showLabel = fields.getOrNull(4).toBoolean(),
+            coverId = fields.getOrNull(5)?.takeIf { it.isNotEmpty() },
+        )
     }.let(::canonicalizeHomeFolders)
 }
 

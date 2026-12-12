@@ -55,6 +55,34 @@ class FolderSupportTest {
     }
 
     @Test
+    fun existingFourFieldFoldersKeepTheirUnlabelledPreview() {
+        val original = HomeFolder("folder:1", "Work", listOf("a", "b"), HomeFolderSize.LARGE)
+        val old = "v1:Zm9sZGVyOjE~V29yaw~LARGE~YQ,Yg"
+        assertEquals(listOf(original), parseHomeFolders(old))
+        assertTrue(original.showsPreview)
+        assertFalse(original.showLabel)
+    }
+
+    @Test
+    fun folderEditsPreserveAppearanceAndReusingAnIdDoesNotInheritIt() {
+        val folder = HomeFolder("folder:1", "Work", listOf("a", "b"), showLabel = true, coverId = "a".repeat(32))
+        val renamed = requireNotNull(renameHomeFolder(listOf(folder), folder.id, "New"))
+        val resized = requireNotNull(resizeHomeFolder(renamed, folder.id, HomeFolderSize.LARGE))
+        val reordered = requireNotNull(reorderHomeFolderMembers(resized, folder.id, listOf("b", "a")))
+        val saved = requireNotNull(parseHomeFolders(serializeHomeFolders(reordered)))
+        assertEquals(folder.copy(name = "New", size = HomeFolderSize.LARGE, memberIds = listOf("b", "a")), saved.single())
+        assertFalse(saved.single().showsPreview)
+        val layout = HomeLayout(order = listOf(folder.id), narrowOrder = listOf(folder.id), narrowPageById = mapOf(folder.id to 1))
+        val dissolved = requireNotNull(dissolveHomeFolder(layout, saved, folder.id))
+        assertEquals(listOf("b", "a"), dissolved.layout.order)
+        assertEquals(1, dissolved.layout.pageOf("b"))
+        val recreated = requireNotNull(homeFolderDropTransition(dissolved.layout, dissolved.folders, "b", "a")).folders.single()
+        assertEquals(folder.id, recreated.id)
+        assertTrue(recreated.showsPreview)
+        assertFalse(recreated.showLabel)
+    }
+
+    @Test
     fun normalizeFoldersDropsUnknownAppsAndAssignsDuplicateMemberToFirstFolder() {
         val normalized = normalizeHomeFolders(
             stored = listOf(

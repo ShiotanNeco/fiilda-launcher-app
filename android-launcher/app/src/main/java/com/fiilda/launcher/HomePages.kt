@@ -487,6 +487,26 @@ private const val HomeLayoutAssignmentSeparator = "~"
 internal fun addHomePage(layout: HomeLayout): HomeLayout =
     canonicalizeHomeLayout(layout).let { it.copy(pageCount = it.pageCount + 1) }
 
+/** Inserting one page shifts only the pages it passes, including empty ones. */
+internal data class HomePageMove(val from: Int, val to: Int) {
+    fun remap(page: Int): Int = when {
+        page == from -> to
+        page > from && page <= to -> page - 1
+        page < from && page >= to -> page + 1
+        else -> page
+    }
+
+    fun applyTo(layout: HomeLayout): HomeLayout? {
+        val pages = 0 until layout.pageCount
+        if (from !in pages || to !in pages || from == to) return null
+        // Both global orders are independent of the narrow page positions.
+        val canonical = canonicalizeHomeLayout(layout)
+        return canonical.copy(
+            narrowPageById = canonical.narrowPageById.mapValues { (_, page) -> remap(page) },
+        )
+    }
+}
+
 /** A deleted page's items move to its previous neighbor (or the next for the first page). */
 internal fun removeHomePage(layout: HomeLayout, page: Int): HomeLayout? {
     val canonical = canonicalizeHomeLayout(layout)
@@ -540,6 +560,14 @@ internal fun homeLayoutMirrorsNeedMigration(
         storedLegacyOrder != pages[0]
 }
 
+/** Reads only the v5 page count so the pager can start before the app catalog loads. */
+internal fun storedHomePageCount(raw: String?): Int? {
+    if (raw == null || !raw.startsWith(HomeLayoutStoragePrefix)) return null
+    val end = raw.indexOf(HomePageSeparator, HomeLayoutStoragePrefix.length)
+    if (end < 0) return null
+    return raw.substring(HomeLayoutStoragePrefix.length, end).toIntOrNull()?.takeIf { it > 0 }
+}
+
 /**
  * Parses v5 page counts and migrates previous v4/v3 layouts. A v3 payload has no independent
  * narrow order, so its wide order is copied into [HomeLayout.narrowOrder] during migration.
@@ -548,10 +576,8 @@ internal fun parseHomeLayout(raw: String?): HomeLayout? {
     if (raw == null) return null
     return when {
         raw.startsWith(HomeLayoutStoragePrefix) -> {
-            val payload = raw.removePrefix(HomeLayoutStoragePrefix)
-            val count = payload.substringBefore(HomePageSeparator).toIntOrNull() ?: return null
-            if (count < 1 || !payload.contains(HomePageSeparator)) return null
-            parseHomeLayoutV4Payload(payload.substringAfter(HomePageSeparator), count)
+            val count = storedHomePageCount(raw) ?: return null
+            parseHomeLayoutV4Payload(raw.substringAfter(HomePageSeparator), count)
         }
         raw.startsWith("v4:") -> parseHomeLayoutV4Payload(raw.removePrefix("v4:"))
         raw.startsWith(LegacyHomeLayoutStoragePrefix) -> parseHomeLayoutV3Payload(

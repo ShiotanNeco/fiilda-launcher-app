@@ -37,6 +37,9 @@ process was absent; ordinary resumes do not add a catalog query or write.
 | `HomeFloat.kt` | Shared tile springs for vertical lists and the horizontal Home canvas; spread follows the scroll axis, and reduced motion disables it |
 | `HomeWidgets.kt` | Widget tile dispatch plus photo, media, pinned shortcut, and external widget tiles |
 | `AppDrawer.kt` | App grid/tile rendering, shortcut projections, and drawer search |
+| `AppLabelVisibility.kt` | Default app label visibility and per-activity, per-profile overrides observed by FiiLDATheme |
+| `FolderExpansionSupport.kt` | Closed folder tile, launch sheet and app grids shared with the folder menu |
+| `TileImages.kt` | Bounded image decoding for web links and app-private folder covers |
 | `LauncherDialogs.kt` | Home action sheets and built-in/provider widget picker dialogs |
 | `LauncherSharedUi.kt` | Header, context bar (tab capsule, page dots, search button), tile primitives, icon mapping, and display helpers |
 | `FiiLDALogoIcon.kt` | The FiiLDA tile logo drawn as the Apps icon, with its bottom-left wave animation |
@@ -88,6 +91,17 @@ Wallpaper settings belong to a controller remembered at the `FiiLDATheme` bounda
 photo picker remains registered even while Settings is closed. Its private files and preferences
 are independent of photo widgets and search-document URI ownership.
 
+`LauncherRoot` owns the folder cover picker and its pending target. The folder record stores
+label visibility and an optional cover ID. A covered tile omits the member grid and all direct
+launch targets even if decoding fails. The image picker grants access only for importing a
+scaled private copy. JSON backups include that image and use fresh private IDs on restore.
+Opening a folder shows its title and apps. Individual apps retain their own long-press actions.
+In Glass themes, the grid scrolls under the fixed header. Only the overlapping strip replays
+the grid through the host's glass style. The header and the sheet's wallpaper stay out of
+that recording. Opaque themes and accessibility fallbacks reserve the header outside the grid.
+The Home folder's long-press menu owns all folder settings, adding apps, reordering, moving apps
+to Home and confirmed ungrouping. These operations use the existing layout transactions.
+
 `artifacts/MainActivity.before-organization-20260906.kt` is the pre-edit source snapshot used for
 declaration and body comparison. The snapshot SHA-256 is
 `1117468c98c865673a0fce33c8c162322269ef5a185c9b8af499b86ad92cba48`.
@@ -99,7 +113,12 @@ v2 projection during migration. Page deletion reassigns items to the previous ne
 (or the next for the first page), renumbers later owners, and retains both global orders,
 widget records, folders, sizes, and URI grants. Page controls report events to `LauncherRoot`;
 state changes only after an atomic layout save succeeds. The narrow Home tab cycles through
-the current page count; returning from the drawer preserves the selected page.
+the current page count; returning from the drawer via the tab preserves the selected page.
+A fresh launch and a system HOME intent select the user's main page. All page selectors
+share a long-press drag preview. Dropping a page remaps narrow ownership, selection and
+pending destinations by the same permutation, leaving both global orders intact.
+Page removal and reordering save the remapped main page in the same preference transaction
+as the layout. Backups carry that choice.
 
 System theme choices are resolved at the stable `FiiLDATheme` boundary from Compose's current
 night mode; system changes do not write preferences or replace `LauncherRoot`. System following

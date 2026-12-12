@@ -17,6 +17,7 @@ import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -223,7 +224,11 @@ internal fun FiiLDALauncher(
     var webLinkEditor by remember { mutableStateOf<WebLinkEditorRequest?>(null) }
     var homeFolders by remember { mutableStateOf(emptyList<HomeFolder>()) }
     var folderExpansionSession by remember { mutableStateOf<FolderExpansionSession?>(null) }
-    var homePages by remember { mutableStateOf(HomePages.empty()) }
+    // Give the pager its real bounds before the asynchronous catalog load, including empty pages.
+    var homePages by remember {
+        val count = storedHomePageCount(readHomeLayoutRaw(context)) ?: DefaultHomePageCount
+        mutableStateOf(HomePages(List(count) { emptyList() }))
+    }
     // v4 keeps an independent wide order and a narrow order represented by HomePages. The latter
     // remains the pager-friendly projection and compatibility mirror.
     var wideHomeOrder by remember { mutableStateOf(emptyList<String>()) }
@@ -237,11 +242,12 @@ internal fun FiiLDALauncher(
     var autoAddInstalledAppsSince by remember { mutableStateOf(readAutoAddInstalledAppsSince(context)) }
     val homeLayoutLocked = LocalHomeLayoutLocked.current
     var autoAddSettingPending by remember { mutableStateOf(false) }
-    var selectedHomePage by rememberSaveable { mutableIntStateOf(0) }
+    var mainHomePage by remember { mutableIntStateOf(readMainHomePage(context).coerceIn(0, homePages.count - 1)) }
+    var selectedHomePage by rememberSaveable { mutableIntStateOf(mainHomePage) }
     var navigationBarHeightPx by remember { mutableIntStateOf(0) }
     // Narrow page ownership to restore when the wide canvas returns to a pager posture. This is
     // captured when entering the wide posture and never inferred from the global wide order.
-    var wideHomeOwnerPage by rememberSaveable { mutableIntStateOf(0) }
+    var wideHomeOwnerPage by rememberSaveable { mutableIntStateOf(selectedHomePage) }
     var wideCanvasAnchor by rememberSaveable(stateSaver = LauncherDestinationSaver) {
         mutableStateOf(LauncherDestination.HOME)
     }
@@ -293,9 +299,7 @@ internal fun FiiLDALauncher(
     var actionWidgetHomePage by remember { mutableIntStateOf(0) }
     var actionWidgetPresentation by remember { mutableStateOf(HomeSizePresentation.NARROW) }
     var actionPinnedShortcut by remember { mutableStateOf<ResolvedPinnedShortcut?>(null) }
-    var actionFolder by remember { mutableStateOf<HomeFolder?>(null) }
-    var actionFolderHomePage by remember { mutableIntStateOf(0) }
-    var actionFolderPresentation by remember { mutableStateOf(HomeSizePresentation.NARROW) }
+    var actionFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPinnedShortcutCleanupRevision by remember { mutableIntStateOf(0) }
     val currentActionAppPresentation = rememberUpdatedState(actionAppPresentation)
     val currentActionWidgetPresentation = rememberUpdatedState(actionWidgetPresentation)
@@ -340,6 +344,14 @@ internal fun FiiLDALauncher(
         initialPage = selectedHomePage,
         pageCount = { homePages.count },
     )
+    fun openHomePageMenu() {
+        backgroundMenuPage = if (currentPosture == Posture.INNER_LANDSCAPE) {
+            wideHomeOwnerPage
+        } else {
+            homePagerState.currentPage
+        }
+    }
+
     val homeDragCoordinator = remember { HomeDragCoordinator() }
     var previousPosture by remember { mutableStateOf<Posture?>(null) }
     var hasObservedInitialSettledPage by remember { mutableStateOf(false) }
@@ -457,6 +469,14 @@ internal fun FiiLDALauncher(
             }
             contextMode = ContextMode.GLANCE
         }
+        selectedHomePage = mainHomePage
+        wideHomeOwnerPage = mainHomePage
+        backgroundMenuPage = null
+        folderExpansionSession = null
+        actionFolderId = null
+        actionApp = null
+        actionWidget = null
+        actionPinnedShortcut = null
     }
 
     // Keep the pager selection synchronized here, outside HomeSurface. HomeSurface is animated in
@@ -548,23 +568,43 @@ internal fun FiiLDALauncher(
     var homePageChangePending by remember { mutableStateOf(false) }
     val homePageScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    fun changeHomePages(removedPage: Int? = null, onFinished: (Int?) -> Unit) {
+    fun changeHomePages(
+        removedPage: Int? = null,
+        move: HomePageMove? = null,
+        onFinished: (Int?) -> Unit,
+    ) {
         if (homePageChangePending) return
         if (readHomeLayoutLocked(context)) {
             onFinished(null)
             return
         }
         val current = currentHomeLayout()
-        val updated = if (removedPage == null) addHomePage(current) else removeHomePage(current, removedPage)
+        val updated = when {
+            move != null -> move.applyTo(current)
+            removedPage != null -> removeHomePage(current, removedPage)
+            else -> addHomePage(current)
+        }
         if (updated == null) {
             onFinished(null)
             return
         }
+        val adding = removedPage == null && move == null
+        fun remap(page: Int): Int = when {
+            move != null -> move.remap(page)
+            removedPage != null -> homePageAfterRemoval(page, removedPage, updated.pageCount)
+            else -> page
+        }
+        val remappedMain = if (adding) null else remap(mainHomePage)
         homePageChangePending = true
         homePageScope.launch {
             val persisted = withContext(Dispatchers.IO) {
                 runCatching {
-                    persistHomeLayoutTransaction(context = context, layout = updated, expectedLayout = current)
+                    persistHomeLayoutTransaction(
+                        context = context,
+                        layout = updated,
+                        expectedLayout = current,
+                        mainHomePage = remappedMain,
+                    )
                 }.getOrDefault(false)
             }
             homePageChangePending = false
@@ -575,23 +615,16 @@ internal fun FiiLDALauncher(
                 homePreviewPage = null
                 homePreviewOrder = null
                 homePreviewWideOrder = null
-                val newSelected = if (removedPage == null) updated.pageCount - 1 else
-                    homePageAfterRemoval(selectedHomePage, removedPage, updated.pageCount)
-                selectedHomePage = newSelected
-                if (removedPage != null) {
-                    wideHomeOwnerPage = homePageAfterRemoval(wideHomeOwnerPage, removedPage, updated.pageCount)
-                    photoSelectionHomePage = homePageAfterRemoval(photoSelectionHomePage, removedPage, updated.pageCount)
-                    latestWidgetResultHomePage = homePageAfterRemoval(latestWidgetResultHomePage, removedPage, updated.pageCount)
-                    actionWidgetHomePage = homePageAfterRemoval(actionWidgetHomePage, removedPage, updated.pageCount)
-                    actionFolderHomePage = homePageAfterRemoval(actionFolderHomePage, removedPage, updated.pageCount)
-                }
-                widgetPickerHomePage = if (removedPage == null) widgetPickerHomePage else
-                    homePageAfterRemoval(widgetPickerHomePage, removedPage, updated.pageCount)
-                actionAppHomePage = actionAppHomePage?.let {
-                    if (removedPage == null) it else homePageAfterRemoval(it, removedPage, updated.pageCount)
-                }
+                selectedHomePage = if (adding) updated.pageCount - 1 else remap(selectedHomePage)
+                wideHomeOwnerPage = remap(wideHomeOwnerPage)
+                photoSelectionHomePage = remap(photoSelectionHomePage)
+                latestWidgetResultHomePage = remap(latestWidgetResultHomePage)
+                actionWidgetHomePage = remap(actionWidgetHomePage)
+                widgetPickerHomePage = remap(widgetPickerHomePage)
+                actionAppHomePage = actionAppHomePage?.let(::remap)
+                if (remappedMain != null) mainHomePage = remappedMain
                 applyCommittedHomeLayout(updated)
-                onFinished(if (removedPage == null) newSelected else removedPage)
+                onFinished(move?.to ?: removedPage ?: selectedHomePage)
             }
         }
     }
@@ -787,6 +820,7 @@ internal fun FiiLDALauncher(
                 context = context,
                 layout = normalizedHomeLayout,
                 favoriteIds = resolvedFavoriteIds.takeIf { favoritesChanged },
+                appLabelRenames = favoriteRenames,
                 appTileSizes = normalizedAppTileSizes,
                 wideAppTileSizes = normalizedWideAppTileSizes,
                 widgetSizes = normalizedWidgetSizes,
@@ -1282,6 +1316,49 @@ internal fun FiiLDALauncher(
         }
     }
 
+    fun changeFolderAppearance(folder: HomeFolder, updated: HomeFolder): Boolean {
+        val next = updateFolderAppearance(context, homeFolders, folder, updated)
+        if (next == null) {
+            Toast.makeText(context, tr("フォルダの表示を保存できませんでした", "Couldn't save folder appearance"), Toast.LENGTH_SHORT).show()
+            return false
+        }
+        homeFolders = next
+        return true
+    }
+
+    // Keep the result registered while the menu is closed or the activity is recreated.
+    var coverTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var coverUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) coverTarget = null
+        coverUri = uri
+    }
+    LaunchedEffect(coverUri, launcherStateLoaded) {
+        val uri = coverUri ?: return@LaunchedEffect
+        if (!launcherStateLoaded) return@LaunchedEffect
+        val target = parseHomeFolders(coverTarget)?.singleOrNull()
+        if (target != null) {
+            val id = withContext(Dispatchers.IO) { importFolderCover(context, uri) }
+            if (id == null) {
+                Toast.makeText(context, tr("画像を読み込めませんでした", "Couldn't load the image"), Toast.LENGTH_SHORT).show()
+            } else if (!changeFolderAppearance(target, target.copy(coverId = id))) {
+                homePageScope.launch(Dispatchers.IO) { folderCoverFile(context, id)?.delete() }
+            }
+        }
+        coverTarget = null
+        coverUri = null
+    }
+
+    val coverIds = remember(homeFolders) { homeFolders.mapNotNull { it.coverId }.toSet() }
+    val previousCovers = remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(coverIds) {
+        val removed = previousCovers.value - coverIds
+        previousCovers.value = coverIds
+        if (removed.isNotEmpty()) homePageScope.launch(Dispatchers.IO) {
+            deleteUnusedFolderCovers(context, removed)
+        }
+    }
+
     val setFolderSize: (HomeFolder, HomeFolderSize) -> Boolean = { folder, size ->
         val current = homeFolders.firstOrNull { it.id == folder.id }
         val updated = resizeHomeFolder(homeFolders, folder.id, size)
@@ -1297,7 +1374,6 @@ internal fun FiiLDALauncher(
             )
         ) {
             homeFolders = updated
-            actionFolder = updated.firstOrNull { it.id == folder.id }
             true
         } else {
             Toast.makeText(context, tr("フォルダサイズを保存できませんでした", "Couldn't save the folder size"), Toast.LENGTH_SHORT).show()
@@ -1310,6 +1386,8 @@ internal fun FiiLDALauncher(
         if (updated == null) {
             Toast.makeText(context, tr("フォルダ名を変更できませんでした", "Couldn't rename the folder"), Toast.LENGTH_SHORT).show()
             false
+        } else if (updated == homeFolders) {
+            true
         } else if (persistHomeLayoutTransaction(
                 context = context,
                 layout = currentHomeLayout(),
@@ -1317,7 +1395,6 @@ internal fun FiiLDALauncher(
             )
         ) {
             homeFolders = updated
-            actionFolder = updated.firstOrNull { it.id == folder.id }
             true
         } else {
             Toast.makeText(context, tr("フォルダ名を保存できませんでした", "Couldn't save the folder name"), Toast.LENGTH_SHORT).show()
@@ -1349,7 +1426,6 @@ internal fun FiiLDALauncher(
                 favoriteIds = updatedFavorites
                 homeFolders = transition.folders
                 applyCommittedHomeLayout(transition.layout)
-                actionFolder = null
                 Toast.makeText(context, tr("フォルダを解散しました", "Folder ungrouped"), Toast.LENGTH_SHORT).show()
                 true
             } else {
@@ -1391,7 +1467,7 @@ internal fun FiiLDALauncher(
                 }
                 // Any selected app that was already a direct home item leaves that visible slot
                 // atomically as it becomes a folder member. New favorites stay out of both
-                // orders until they are returned to Home from the edit view.
+                // orders until they are returned to Home from the folder menu.
                 val updatedLayout = newIds.fold(currentHomeLayout()) { layout, id ->
                     removeHomeItemFromLayout(layout, id)
                 }
@@ -1472,27 +1548,6 @@ internal fun FiiLDALauncher(
                 Toast.makeText(context, tr("アプリのホーム復帰を保存できませんでした", "Couldn't save moving the app back to Home"), Toast.LENGTH_SHORT).show()
                 false
             }
-        }
-    }
-
-    val renameFolderInSheet: (HomeFolder, String) -> Boolean = { folder, name ->
-        val updated = renameHomeFolder(homeFolders, folder.id, name)
-        if (updated == null) {
-            Toast.makeText(context, tr("フォルダ名を変更できませんでした", "Couldn't rename the folder"), Toast.LENGTH_SHORT).show()
-            false
-        } else if (updated == homeFolders) {
-            true
-        } else if (persistHomeLayoutTransaction(
-                context = context,
-                layout = currentHomeLayout(),
-                folders = updated,
-            )
-        ) {
-            homeFolders = updated
-            true
-        } else {
-            Toast.makeText(context, tr("フォルダ名を保存できませんでした", "Couldn't save the folder name"), Toast.LENGTH_SHORT).show()
-            false
         }
     }
 
@@ -1981,13 +2036,7 @@ internal fun FiiLDALauncher(
                 .fillMaxSize()
                 .then(
                     if (page == LauncherPage.HOME && !showSettingsScreen && folderExpansionSession == null) {
-                        Modifier.homeBackgroundMenu(currentPosture) {
-                            backgroundMenuPage = if (currentPosture == Posture.INNER_LANDSCAPE) {
-                                wideHomeOwnerPage
-                            } else {
-                                homePagerState.currentPage
-                            }
-                        }
+                        Modifier.homeBackgroundMenu(currentPosture) { openHomePageMenu() }
                     } else Modifier,
                 )
                 .padding(horizontal = LauncherHorizontalMargin),
@@ -2402,11 +2451,7 @@ internal fun FiiLDALauncher(
                                     onLongPressPinnedShortcut = { shortcut, _, _ ->
                                         actionPinnedShortcut = shortcut
                                     },
-                                    onLongPressFolder = { folder, ownerPage, presentation ->
-                                        actionFolder = folder
-                                        actionFolderHomePage = ownerPage
-                                        actionFolderPresentation = presentation
-                                    },
+                                    onLongPressFolder = { folder -> actionFolderId = folder.id },
                                     appWidgetHost = appWidgetHost,
                                     appWidgetManager = appWidgetManager,
                                     externalWidgets = externalWidgets,
@@ -2688,6 +2733,7 @@ internal fun FiiLDALauncher(
                                         explicitHomeTap = true,
                                     )
                                 },
+                                onHomeLongPress = { openHomePageMenu() },
                                 onSearch = { toggleDrawerSearch(homePresentation) },
                             )
                         }
@@ -2712,10 +2758,6 @@ internal fun FiiLDALauncher(
                         modifier = Modifier.fillMaxSize(),
                         session = session.copy(folder = currentFolder),
                         apps = currentFolder.memberIds.mapNotNull(appById::get),
-                        allApps = installedApps,
-                        unavailableAppIds = homeFolders
-                            .filterNot { it.id == currentFolder.id }
-                            .flatMapTo(mutableSetOf()) { it.memberIds },
                         onOpenApp = { app ->
                             folderExpansionSession = session.copy(isOpen = false)
                             selectedPackage = app.packageIdentity()
@@ -2723,17 +2765,12 @@ internal fun FiiLDALauncher(
                                 onAppLaunchFailure()
                             }
                         },
-                        onAddApps = { selectedApps ->
-                            addAppsToFolder(currentFolder, selectedApps)
-                        },
-                        onReorder = { memberIds ->
-                            reorderFolderMembers(currentFolder, memberIds)
-                        },
-                        onRemoveApp = { app ->
-                            returnFolderAppToHome(currentFolder, app)
-                        },
-                        onRename = { name ->
-                            renameFolderInSheet(currentFolder, name)
+                        onLongPressApp = { app ->
+                            actionApp = app
+                            actionAppHomePage = currentHomeLayout().pageOf(currentFolder.id)
+                            actionAppPresentation = if (currentPosture == Posture.INNER_LANDSCAPE) {
+                                HomeSizePresentation.WIDE
+                            } else HomeSizePresentation.NARROW
                         },
                         onDismiss = {
                             if (session.isOpen) {
@@ -2755,11 +2792,29 @@ internal fun FiiLDALauncher(
         }
     }
 
+    val pageActions = HomePageActions(
+        pages = homePages,
+        mainPage = mainHomePage,
+        saving = homePageChangePending,
+        add = { done -> changeHomePages(onFinished = done) },
+        remove = { page, done -> changeHomePages(removedPage = page, onFinished = done) },
+        move = { move, done -> changeHomePages(move = move) { if (it != null) done() } },
+        setMain = { page ->
+            setMainHomePage(context, page)
+            mainHomePage = page
+        },
+    )
     backgroundMenuPage?.let { targetPage ->
         HomePageActionDialog(
             page = targetPage.coerceIn(0, homePages.count - 1),
-            homePageCount = homePages.count,
-            homePageChangePending = homePageChangePending,
+            pageActions = pageActions,
+            onHomePageSelected = { page ->
+                if (backgroundMenuPage != null) {
+                    backgroundMenuPage = page
+                    selectedHomePage = page
+                    wideHomeOwnerPage = page
+                }
+            },
             onDismiss = { backgroundMenuPage = null },
             onOpenSettings = {
                 backgroundMenuPage = null
@@ -2777,7 +2832,6 @@ internal fun FiiLDALauncher(
                     }
                 }
             },
-            onRemoveHomePage = { removed, done -> changeHomePages(removed, done) },
         )
     }
 
@@ -2804,10 +2858,7 @@ internal fun FiiLDALauncher(
             canUninstall = canUninstallApp(context, app),
             initialTargetHomePage = actionAppHomePage ?: selectedHomePage,
             currentHomePage = currentActionAppHomePage,
-            homePageCount = homePages.count,
-            homePageChangePending = homePageChangePending,
-            onAddHomePage = { done -> changeHomePages(onFinished = done) },
-            onRemoveHomePage = { removed, done -> changeHomePages(removed, done) },
+            pageActions = pageActions,
             onDismiss = { actionApp = null },
             onOpenAppInfo = {
                 if (openAppDetails(context, app) == AppLaunchResult.STARTED) actionApp = null
@@ -2850,14 +2901,39 @@ internal fun FiiLDALauncher(
         )
     }
 
-    actionFolder?.let { folder ->
-        FolderActionDialog(
-            folder = folder,
-            onDismiss = { actionFolder = null },
-            onSetSize = { size -> setFolderSize(folder, size) },
-            onRename = { name -> renameFolder(folder, name) },
-            onDissolve = { dissolveFolder(folder) },
-        )
+    homeFolders.firstOrNull { it.id == actionFolderId }?.let { folder ->
+        val dismiss = { actionFolderId = null }
+        ActionMenuSheet(onDismiss = dismiss) {
+            FolderActionMenu(
+                folder = folder,
+                posture = currentPosture,
+                installedApps = installedApps,
+                folders = homeFolders,
+                onDismiss = dismiss,
+                loadingCover = coverTarget != null,
+                onShowLabel = { changeFolderAppearance(folder, folder.copy(showLabel = it)) },
+                onPickCover = {
+                    coverTarget = serializeHomeFolders(listOf(folder))
+                    try {
+                        coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    } catch (_: RuntimeException) {
+                        coverTarget = null
+                        Toast.makeText(context, tr("画像の選択画面を開けませんでした", "Couldn't open the photo picker"), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onRemoveCover = { changeFolderAppearance(folder, folder.copy(coverId = null)) },
+                onSetSize = { size -> setFolderSize(folder, size) },
+                onRename = { name -> renameFolder(folder, name) },
+                onAddApps = { apps -> addAppsToFolder(folder, apps) },
+                onReorder = { order -> reorderFolderMembers(folder, order) },
+                onRemoveApp = { app ->
+                    val removed = returnFolderAppToHome(folder, app)
+                    if (removed && folder.memberIds.size == 1) dismiss()
+                    removed
+                },
+                onDissolve = { dissolveFolder(folder) },
+            )
+        }
     }
 
     actionWidget?.let { item ->
@@ -2915,10 +2991,7 @@ internal fun FiiLDALauncher(
                     else -> FixedWidgetSizeChoices
                 },
                 currentHomePage = currentActionWidgetLayoutPage,
-                homePageCount = homePages.count,
-                homePageChangePending = homePageChangePending,
-                onAddHomePage = { done -> changeHomePages(onFinished = done) },
-                onRemoveHomePage = { removed, done -> changeHomePages(removed, done) },
+                pageActions = pageActions,
                 onMove = { targetHomePage ->
                     moveHomeItem(
                         item.id,
@@ -3067,6 +3140,7 @@ internal fun FiiLDALauncher(
                 }
             },
             onBackupRestored = {
+                mainHomePage = readMainHomePage(context)
                 webLinks = readWebLinks(context)
                 autoAddInstalledAppsSince = readAutoAddInstalledAppsSince(context)
                 launcherStateLoaded = false
@@ -3087,9 +3161,7 @@ internal fun FiiLDALauncher(
             providerGroups = providerGroups,
             preferredPackage = preferredWidgetPackage,
             selectedHomePage = widgetPickerHomePage,
-            homePageCount = homePages.count,
-            homePageChangePending = homePageChangePending,
-            onAddHomePage = { done -> changeHomePages(onFinished = done) },
+            pageActions = pageActions,
             onHomePageSelected = { targetHomePage ->
                 widgetPickerHomePage = targetHomePage.coerceIn(0, homePages.count - 1)
             },

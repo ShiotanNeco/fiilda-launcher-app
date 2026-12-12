@@ -10,6 +10,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -198,6 +199,7 @@ internal fun ContextBar(
     glassSceneEnabled: Boolean = true,
     glassGeometryVersion: Any? = null,
     onSelect: (LauncherDestination) -> Unit,
+    onHomeLongPress: () -> Unit,
     onSearch: () -> Unit,
 ) {
     val normalizedSelectedHomePage = selectedHomePage.coerceIn(0, homePageCount.coerceAtLeast(1) - 1)
@@ -244,6 +246,7 @@ internal fun ContextBar(
                             LauncherDestination.HOME -> homeTabAccessibility.actionLabel
                             LauncherDestination.DRAWER -> launcherDrawerTabActionLabel(active)
                         },
+                        onLongPress = onHomeLongPress.takeIf { tab == LauncherDestination.HOME && active },
                         onPress = {
                             if (tab == LauncherDestination.DRAWER) appsWave++
                             onSelect(tab)
@@ -315,6 +318,7 @@ private fun ContextBarButton(
     stateDescription: String,
     actionLabel: String,
     onPress: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable (tint: Color) -> Unit,
 ) {
@@ -348,7 +352,9 @@ private fun ContextBarButton(
             }
             .clip(shape)
             .background(if (active) FiiLDACyan else Color.Transparent)
-            .clickable(
+            .combinedClickable(
+                onLongClick = onLongPress,
+                onLongClickLabel = tr("ホーム画面の操作", "Home screen actions"),
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onPress,

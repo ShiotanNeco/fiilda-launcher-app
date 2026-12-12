@@ -12,6 +12,16 @@ internal data class GlassParameters(
     val paddingPx: Int,
 )
 
+internal fun GlassStyle.parametersFor(
+    width: Float,
+    height: Float,
+    density: Float,
+    cornerDp: Float,
+): GlassParameters = resolveGlassParameters(
+    width, height, density, blurRadius.value, refraction.value, tintAlpha, cornerDp,
+    clear = variant == GlassVariant.Clear,
+)
+
 /** A finite rectangle used by ROI calculations and scene clipping. */
 internal data class GlassRoi(
     val left: Float,

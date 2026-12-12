@@ -251,6 +251,8 @@ internal fun AppTile(
     val hasNotificationPresentation = contentMode == AppTileContentMode.NOTIFICATIONS &&
         size != AppTileSize.SMALL &&
         notifications.isNotEmpty()
+    val showLabel = isAppLabelVisible(favoriteId(app))
+    val wideLabelRow = size.isWideRow && showLabel && !hasShortcutPresentation && !hasNotificationPresentation
     val shortcutAppCellSurface = if (isWindows8) {
         tileSurface
     } else {
@@ -368,7 +370,7 @@ internal fun AppTile(
                         // divider matches the outer HomeGrid gap rather than inheriting tile
                         // padding.
                         Modifier.padding(0.dp)
-                    } else if (size.isWideRow && !hasNotificationPresentation) {
+                    } else if (wideLabelRow) {
                         Modifier.padding(
                             start = wideIconSidePadding,
                             top = 6.dp,
@@ -384,7 +386,7 @@ internal fun AppTile(
                 .launcherGlassContributor(),
             contentAlignment = Alignment.Center,
         ) {
-        if (size.isWideRow && !hasShortcutPresentation && !hasNotificationPresentation) {
+        if (wideLabelRow) {
             Row(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -396,18 +398,16 @@ internal fun AppTile(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (shouldRenderAppLabel(LocalShowAppLabels.current)) {
-                        Text(
-                            text = app.label,
-                            color = tileContentColor,
-                            fontSize = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp,
-                            lineHeight = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp * AppLabelLineHeightRatio,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    Text(
+                        text = app.label,
+                        color = tileContentColor,
+                        fontSize = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp,
+                        lineHeight = displaySizing.labelSizeSp(homeAppTileLabelFontSizeSp(posture).toFloat()).sp * AppLabelLineHeightRatio,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         } else if (hasNotificationPresentation) {
@@ -474,7 +474,6 @@ internal fun AppTile(
                 onShortcutClick = onShortcutClick,
             )
         } else {
-            val showLabel = shouldRenderAppLabel(LocalShowAppLabels.current)
             val standardLabelSize = homeAppTileLabelFontSizeSp(posture).sp
             val labelFontSize = displaySizing.labelSizeSp(standardLabelSize.value).sp
             BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -636,18 +635,22 @@ private fun NotificationLiveTile(
                 app = app,
                 size = displaySizing.iconSizeDp(if (size.rowSpan >= 3 && size.columnSpan >= 2) 34f else 28f).dp,
             )
-            Text(
-                text = app.label,
-                color = appContentColor,
-                fontSize = displaySizing.labelSizeSp(11f).sp,
-                lineHeight = displaySizing.labelSizeSp(11f).sp * AppLabelLineHeightRatio,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 5.dp),
-            )
+            if (isAppLabelVisible(favoriteId(app))) {
+                Text(
+                    text = app.label,
+                    color = appContentColor,
+                    fontSize = displaySizing.labelSizeSp(11f).sp,
+                    lineHeight = displaySizing.labelSizeSp(11f).sp * AppLabelLineHeightRatio,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 5.dp),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             Text(
                 text = tr("${notifications.size}件", "${notifications.size}"),
                 color = FiiLDACyan,
@@ -778,7 +781,7 @@ private fun AppShortcutList(
             label = app.label,
             description = tr("アプリ、${app.label}", "App, ${app.label}"),
             actionLabel = tr("アプリを開く", "Open app"),
-            isAppLabel = true,
+            appId = favoriteId(app),
             onClick = onClick,
             icon = { fittedSize -> LauncherIcon(app = app, size = fittedSize) },
         )
@@ -830,7 +833,7 @@ private fun AppShortcutSplit(
             label = app.label,
             description = tr("アプリ、${app.label}", "App, ${app.label}"),
             actionLabel = tr("アプリを開く", "Open app"),
-            isAppLabel = true,
+            appId = favoriteId(app),
             onClick = onClick,
             icon = { fittedSize -> LauncherIcon(app = app, size = fittedSize) },
         )
@@ -922,7 +925,7 @@ private fun LargeAppShortcutGrid(
                                 label = app.label,
                                 description = appDescription,
                                 actionLabel = tr("アプリを開く", "Open app"),
-                                isAppLabel = true,
+                                appId = favoriteId(app),
                                 onClick = onClick,
                                 icon = { fittedSize ->
                                     LauncherIcon(app = app, size = fittedSize)
@@ -986,7 +989,7 @@ private fun AppShortcutCell(
     label: String,
     description: String,
     actionLabel: String,
-    isAppLabel: Boolean = false,
+    appId: String? = null,
     onClick: () -> Unit,
     icon: @Composable (Dp) -> Unit,
 ) {
@@ -1021,7 +1024,7 @@ private fun AppShortcutCell(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val displaySizing = LocalAppDisplaySizing.current
-            val showLabel = shouldRenderAppLabel(LocalShowAppLabels.current, isAppLabel)
+            val showLabel = isAppLabelVisible(appId)
             val labelSize = displaySizing.labelSizeSp(10f).sp
             val labelHeight = if (showLabel) measuredAppLabelHeight(
                 label, labelSize, maxWidth, 2, androidx.compose.material3.LocalTextStyle.current,

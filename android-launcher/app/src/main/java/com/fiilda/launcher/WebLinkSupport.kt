@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.compositionLocalOf
@@ -137,18 +136,7 @@ internal fun webLinkIconFile(context: Context, link: WebLinkTile): File? =
  * temporary grant is therefore not needed after this call. Returns the new file name.
  */
 internal fun importWebLinkIcon(context: Context, uri: Uri): String? = runCatching {
-    val source = ImageDecoder.createSource(context.contentResolver, uri)
-    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val longest = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
-        if (longest > WebLinkIconMaxPx) {
-            val scale = WebLinkIconMaxPx.toFloat() / longest
-            decoder.setTargetSize(
-                (info.size.width * scale).toInt().coerceAtLeast(1),
-                (info.size.height * scale).toInt().coerceAtLeast(1),
-            )
-        }
-    }
+    val bitmap = decodeTileImage(context, uri, WebLinkIconMaxPx)
     val directory = webLinkIconDirectory(context).apply { mkdirs() }
     val name = "icon_${UUID.randomUUID().toString().replace("-", "")}.png"
     File(directory, name).outputStream().use { output ->

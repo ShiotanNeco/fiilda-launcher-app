@@ -67,6 +67,7 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
     var appDisplaySizing by remember { mutableStateOf(readAppDisplaySizing(context)) }
     val appSizePreviewMetrics = remember { AppSizePreviewMetrics() }
     var showAppLabels by remember { mutableStateOf(readShowAppLabels(context)) }
+    var appLabelOverrides by remember { mutableStateOf(readAppLabelOverrides(context)) }
     var showNotificationBadges by remember { mutableStateOf(readShowNotificationBadges(context)) }
     var separateWideHomeOrder by remember { mutableStateOf(readSeparateWideHomeOrder(context)) }
     var homeLayoutLocked by remember { mutableStateOf(readHomeLayoutLocked(context)) }
@@ -91,6 +92,7 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
                 ShowAppLabelsPreferenceKey -> {
                     showAppLabels = readShowAppLabels(context)
                 }
+                AppLabelOverridesPreferenceKey -> appLabelOverrides = readAppLabelOverrides(context)
                 ShowNotificationBadgesPreferenceKey -> {
                     showNotificationBadges = readShowNotificationBadges(context)
                 }
@@ -252,6 +254,7 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
         LocalAppDisplaySizingChanger provides changeAppDisplaySizing,
         LocalAppSizePreviewMetrics provides appSizePreviewMetrics,
         LocalShowAppLabels provides showAppLabels,
+        LocalAppLabelOverrides provides appLabelOverrides,
         LocalShowAppLabelsChanger provides changeAppLabels,
         LocalShowNotificationBadges provides showNotificationBadges,
         LocalShowNotificationBadgesChanger provides changeNotificationBadges,

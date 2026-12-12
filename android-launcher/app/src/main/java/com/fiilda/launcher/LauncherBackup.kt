@@ -37,6 +37,8 @@ internal data class BackupHomeData(
     val wideWidgetSizes: Map<String, WidgetSizeChoice>,
     val folders: List<HomeFolder>,
     val webLinks: List<BackupWebLink>,
+    val folderCovers: Map<String, String> = emptyMap(),
+    val mainHomePage: Int = 0,
 )
 
 internal data class BackupSettingsData(
@@ -53,6 +55,7 @@ internal data class BackupSettingsData(
     val autoAddInstalledApps: Boolean,
     val homeLayoutLocked: Boolean,
     val enabledSearchSources: Map<DeviceSearchSource, Boolean>,
+    val appLabelOverrides: Map<String, Boolean> = emptyMap(),
 )
 
 internal data class LauncherBackupPayload(
@@ -91,8 +94,10 @@ internal fun serializeLauncherBackup(payload: LauncherBackupPayload): String {
 
     val home = payload.home
     val layout = stripDeviceLocalItems(home.layout)
+    val pageCount = layout.pageCount.coerceIn(1, MaxBackupHomePageCount)
     val layoutJson = JSONObject()
-        .put("pageCount", layout.pageCount.coerceIn(1, MaxBackupHomePageCount))
+        .put("pageCount", pageCount)
+        .put("mainHomePage", home.mainHomePage.coerceIn(0, pageCount - 1))
         .put("order", JSONArray(layout.order))
         .put("narrowOrder", JSONArray(layout.narrowOrder))
         .put(
@@ -109,6 +114,8 @@ internal fun serializeLauncherBackup(payload: LauncherBackupPayload): String {
                     .put("id", folder.id)
                     .put("name", folder.name)
                     .put("size", folder.size.name)
+                    .put("showLabel", folder.showLabel)
+                    .put("coverWebp", folder.coverId?.let { home.folderCovers[folder.id].orEmpty() })
                     .put("memberIds", JSONArray(folder.memberIds)),
             )
         }
@@ -180,6 +187,7 @@ internal fun serializeLauncherBackup(payload: LauncherBackupPayload): String {
                 .put("tintStrength", settings.glassAppearance.tintStrength.toDouble()),
         )
         .put("showAppLabels", settings.showAppLabels)
+        .put("appLabelOverrides", JSONObject(settings.appLabelOverrides))
         .put("showNotificationBadges", settings.showNotificationBadges)
         .put("separateWideHomeOrder", settings.separateWideHomeOrder)
         .put("reduceMotion", settings.reduceMotion)
@@ -285,6 +293,7 @@ internal fun parseLauncherBackup(rawJson: String): LauncherBackupParseResult {
         widgetSizeChoiceForToken(token)?.takeIf { !it.isAuto }
     }.filterKeys { isWidgetHomeId(it) && !isDeviceLocalHomeId(it) }
 
+    val folderCovers = mutableMapOf<String, String>()
     val folders = buildList {
         val seenFolderIds = mutableSetOf<String>()
         val array = homeJson.optJSONArray("folders")
@@ -300,7 +309,18 @@ internal fun parseLauncherBackup(rawJson: String): LauncherBackupParseResult {
                 val members = jsonArrayToStringList(item.optJSONArray("memberIds"))
                     .filter { it.isNotBlank() && !isDeviceLocalHomeId(it) }
                     .distinct()
-                add(HomeFolder(id = id, name = name, memberIds = members, size = size))
+                val covered = item.has("coverWebp")
+                if (covered) folderCovers[id] = item.optString("coverWebp", "")
+                add(
+                    HomeFolder(
+                        id = id,
+                        name = name,
+                        memberIds = members,
+                        size = size,
+                        showLabel = item.optBoolean("showLabel", false),
+                        coverId = if (covered) MissingFolderCover else null,
+                    ),
+                )
             }
         }
     }
@@ -381,6 +401,7 @@ internal fun parseLauncherBackup(rawJson: String): LauncherBackupParseResult {
             home = BackupHomeData(
                 favoriteIds = favoriteIds,
                 layout = layout,
+                mainHomePage = (layoutJson?.optInt("mainHomePage", 0) ?: 0).coerceIn(0, pageCount - 1),
                 appTileSizes = appTileSizes,
                 wideAppTileSizes = wideAppTileSizes,
                 appTileContentModes = appTileContentModes,
@@ -388,6 +409,7 @@ internal fun parseLauncherBackup(rawJson: String): LauncherBackupParseResult {
                 wideWidgetSizes = wideWidgetSizes,
                 folders = folders,
                 webLinks = webLinks,
+                folderCovers = folderCovers,
             ),
             settings = BackupSettingsData(
                 theme = theme,
@@ -396,6 +418,7 @@ internal fun parseLauncherBackup(rawJson: String): LauncherBackupParseResult {
                 glassReduceTransparency = glassReduceTransparency,
                 glassAppearance = glassAppearance,
                 showAppLabels = settingsJson.optBoolean("showAppLabels", true),
+                appLabelOverrides = parseAppLabelOverrides(settingsJson.optJSONObject("appLabelOverrides")),
                 showNotificationBadges = settingsJson.optBoolean("showNotificationBadges", true),
                 separateWideHomeOrder = settingsJson.optBoolean("separateWideHomeOrder", false),
                 reduceMotion = settingsJson.optBoolean("reduceMotion", false),
@@ -454,6 +477,7 @@ internal fun createLauncherBackup(context: Context): LauncherBackupPayload {
         home = BackupHomeData(
             favoriteIds = storedFavorites,
             layout = stripDeviceLocalItems(storedLayout),
+            mainHomePage = readMainHomePage(context),
             appTileSizes = appTileSizes,
             wideAppTileSizes = wideAppTileSizes,
             appTileContentModes = appTileContentModes,
@@ -461,6 +485,10 @@ internal fun createLauncherBackup(context: Context): LauncherBackupPayload {
             wideWidgetSizes = wideWidgetSizes.filterKeys { !isDeviceLocalHomeId(it) },
             folders = storedFolders,
             webLinks = webLinks,
+            folderCovers = storedFolders.mapNotNull { folder ->
+                val file = folder.coverId?.let { folderCoverFile(context, it) } ?: return@mapNotNull null
+                runCatching { folder.id to Base64.getEncoder().encodeToString(file.readBytes()) }.getOrNull()
+            }.toMap(),
         ),
         settings = BackupSettingsData(
             theme = readLauncherTheme(context),
@@ -469,6 +497,7 @@ internal fun createLauncherBackup(context: Context): LauncherBackupPayload {
             glassReduceTransparency = glassPreferences.readReduceTransparency(),
             glassAppearance = glassPreferences.readAppearance(),
             showAppLabels = readShowAppLabels(context),
+            appLabelOverrides = readAppLabelOverrides(context),
             showNotificationBadges = readShowNotificationBadges(context),
             separateWideHomeOrder = readSeparateWideHomeOrder(context),
             reduceMotion = readReduceMotion(context),
@@ -481,9 +510,10 @@ internal fun createLauncherBackup(context: Context): LauncherBackupPayload {
 }
 
 internal fun exportLauncherBackupToUri(context: Context, uri: Uri): Boolean = runCatching {
-    val json = serializeLauncherBackup(createLauncherBackup(context))
+    val bytes = serializeLauncherBackup(createLauncherBackup(context)).toByteArray(Charsets.UTF_8)
+    if (bytes.size > MaxBackupFileBytes) return@runCatching false
     context.contentResolver.openOutputStream(uri)?.use { stream ->
-        stream.write(json.toByteArray(Charsets.UTF_8))
+        stream.write(bytes)
         stream.flush()
         true
     } ?: false
@@ -556,16 +586,24 @@ private fun restoreLauncherBackupLocked(context: Context, payload: LauncherBacku
         )
     }
 
+    val restoredFolders = home.folders.map { folder ->
+        if (folder.showsPreview) return@map folder
+        val cover = home.folderCovers[folder.id]?.let { encoded ->
+            runCatching { restoreFolderCover(context, Base64.getDecoder().decode(encoded)) }.getOrNull()
+        }
+        folder.copy(coverId = cover ?: MissingFolderCover)
+    }
     val homeCommitted = persistHomeLayoutTransaction(
         context = context,
         layout = mergedLayout,
+        mainHomePage = home.mainHomePage,
         favoriteIds = home.favoriteIds,
         appTileSizes = home.appTileSizes,
         wideAppTileSizes = home.wideAppTileSizes,
         appTileContentModes = home.appTileContentModes,
         widgetSizes = mergedWidgetSizes,
         wideWidgetSizes = mergedWideWidgetSizes,
-        folders = home.folders,
+        folders = restoredFolders,
     )
     if (!homeCommitted) return@runCatching false
 
@@ -580,7 +618,9 @@ private fun restoreLauncherBackupLocked(context: Context, payload: LauncherBacku
         settings.themeRotation.copy(enabled = !settings.systemTheme.enabled && settings.themeRotation.enabled),
     )
     val themeOk = saveLauncherTheme(context, settings.theme)
-    val labelsOk = saveShowAppLabels(context, settings.showAppLabels)
+    val labelsOk = editAppLabelOverrides(context, settings.appLabelOverrides)
+        .putBoolean(ShowAppLabelsPreferenceKey, settings.showAppLabels)
+        .commit()
     val badgesOk = saveShowNotificationBadges(context, settings.showNotificationBadges)
     val wideOrderOk = saveSeparateWideHomeOrder(context, settings.separateWideHomeOrder)
     val lockOk = editHomeLayoutLock(context, settings.homeLayoutLocked).commit()

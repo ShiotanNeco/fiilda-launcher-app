@@ -8,6 +8,37 @@ import org.junit.Test
 
 class HomePagesTest {
     @Test
+    fun pageMovesPreserveEachPageAndBothGlobalOrders() {
+        val original = HomeLayout(
+            order = listOf("a", "widget:clock", "b", "folder:1"),
+            narrowOrder = listOf("b", "folder:1", "widget:clock", "a"),
+            narrowPageById = mapOf("a" to 0, "b" to 0, "widget:clock" to 2, "folder:1" to 3),
+            pageCount = 5,
+        )
+        val pages = original.toHomePages().pages
+        for (from in pages.indices) for (to in pages.indices) {
+            if (from == to) continue
+            val move = HomePageMove(from, to)
+            val expected = pages.indices.toMutableList().apply { add(to, removeAt(from)) }
+            val result = requireNotNull(move.applyTo(original))
+            assertEquals(expected.map { pages[it] }, result.toHomePages().pages)
+            for (page in pages.indices) assertEquals(expected.indexOf(page), move.remap(page))
+            assertEquals(original.order, result.order)
+            assertEquals(original.narrowOrder, result.narrowOrder)
+            assertEquals(result, parseHomeLayout(serializeHomeLayout(result)))
+            assertEquals(original, HomePageMove(to, from).applyTo(result))
+        }
+    }
+
+    @Test
+    fun invalidAndStationaryPageMovesDoNotRequestASave() {
+        val layout = HomeLayout.empty()
+        assertNull(HomePageMove(-1, 0).applyTo(layout))
+        assertNull(HomePageMove(0, 2).applyTo(layout))
+        assertNull(HomePageMove(1, 1).applyTo(layout))
+    }
+
+    @Test
     fun v4LayoutRoundTripsIndependentOrdersAndNarrowOwnership() {
         val original = HomeLayout(
             order = listOf("a", "widget:clock", "b", "c"),

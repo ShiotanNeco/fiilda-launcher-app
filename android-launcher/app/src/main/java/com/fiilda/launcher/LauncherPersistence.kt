@@ -21,11 +21,21 @@ private const val WideWidgetSizeOverridesKey = "wide_widget_size_overrides"
 internal const val HomeOrderKey = "home_order"
 internal const val HomePagesKey = "home_pages"
 internal const val HomeLayoutKey = "home_layout"
+private const val MainHomePageKey = "main_home_page"
 private const val WidgetDescriptorsKey = "external_widget_descriptors"
 internal const val HomeFoldersKey = "home_folders"
 private const val PhotoUriKey = "photo_widget_uri"
 private const val PhotoUrisKey = "photo_widget_uris"
 private const val PhotoVideoMutesKey = "photo_widget_video_mutes"
+
+internal fun readMainHomePage(context: Context): Int =
+    context.getSharedPreferences(FavoritePreferencesName, Context.MODE_PRIVATE)
+        .getInt(MainHomePageKey, 0)
+
+internal fun setMainHomePage(context: Context, page: Int) {
+    context.getSharedPreferences(FavoritePreferencesName, Context.MODE_PRIVATE)
+        .edit().putInt(MainHomePageKey, page).apply()
+}
 
 internal fun readFavoriteIds(context: Context): List<String>? {
     val raw = context
@@ -481,6 +491,32 @@ internal fun readHomeFoldersRaw(context: Context): String? = context
 internal fun readHomeFolders(context: Context): List<HomeFolder> =
     parseHomeFolders(readHomeFoldersRaw(context)).orEmpty()
 
+/** A picker may return after a folder was removed or its ID was reused. */
+internal fun updateFolderAppearance(
+    context: Context,
+    folders: List<HomeFolder>,
+    target: HomeFolder,
+    updated: HomeFolder,
+): List<HomeFolder>? = synchronized(LauncherUriPersistenceLock) {
+    val current = folders.firstOrNull { it.id == target.id } ?: return@synchronized null
+    if (current.memberIds != target.memberIds || current.coverId != target.coverId ||
+        readHomeFolders(context) != folders
+    ) return@synchronized null
+    val next = folders.map { folder ->
+        if (folder.id == target.id) {
+            folder.copy(
+                showLabel = if (updated.showLabel != target.showLabel) updated.showLabel else folder.showLabel,
+                coverId = updated.coverId,
+            )
+        } else folder
+    }
+    val editor = context.getSharedPreferences(FavoritePreferencesName, Context.MODE_PRIVATE)
+        .edit().putString(HomeFoldersKey, serializeHomeFolders(next))
+    // The previous image may only be retired after the new reference is durable.
+    if (current.coverId == updated.coverId) editor.apply() else if (!editor.commit()) return@synchronized null
+    next
+}
+
 private fun saveHomeLayout(
     context: Context,
     layout: HomeLayout,
@@ -516,12 +552,16 @@ internal fun persistHomeLayoutTransaction(
     folders: List<HomeFolder>? = null,
     expectedLayout: HomeLayout? = null,
     autoAddedAppInstallations: Map<String, Long>? = null,
+    appLabelRenames: Map<String, String> = emptyMap(),
+    mainHomePage: Int? = null,
 ): Boolean = synchronized(LauncherUriPersistenceLock) {
-    if (autoAddedAppInstallations != null && readHomeLayoutLocked(context)) return@synchronized false
+    if ((expectedLayout != null || autoAddedAppInstallations != null) && readHomeLayoutLocked(context)) {
+        return@synchronized false
+    }
     val canonical = canonicalizeHomeLayout(layout)
     val pages = canonical.toHomePages()
     val preferences = context.getSharedPreferences(FavoritePreferencesName, Context.MODE_PRIVATE)
-    // A page-count save runs on IO; reject a snapshot changed by another layout writer.
+    // A page edit runs on IO. Reject a snapshot changed by another layout writer.
     if (expectedLayout != null && parseHomeLayout(preferences.getString(HomeLayoutKey, null)) != expectedLayout) {
         return@synchronized false
     }
@@ -529,7 +569,13 @@ internal fun persistHomeLayoutTransaction(
         .putString(HomeLayoutKey, serializeHomeLayout(canonical))
         .putString(HomePagesKey, serializeHomePages(pages))
         .putString(HomeOrderKey, pages[0].joinToString("\n"))
+    mainHomePage?.let { editor.putInt(MainHomePageKey, it.coerceIn(0, canonical.pageCount - 1)) }
     favoriteIds?.let { editor.putString(FavoriteIdsKey, it.distinct().joinToString("\n")) }
+    if (appLabelRenames.isNotEmpty()) {
+        val labels = readAppLabelOverrides(context)
+        val renamed = labels.renameLabelOverrides(appLabelRenames)
+        if (renamed != labels) editor.putString(AppLabelOverridesPreferenceKey, org.json.JSONObject(renamed).toString())
+    }
     appTileSizes?.let {
         editor.putString(AppTileSizesKey, serializeAppTileSizes(it))
     }

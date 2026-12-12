@@ -35,6 +35,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.glasslab.glass.FullGlassAlpha
 import dev.glasslab.glass.GlassBackdrop
+import dev.glasslab.glass.GlassStyle
 import dev.glasslab.glass.glassSceneContributor
 import dev.glasslab.glass.glassSurface
 import dev.glasslab.glass.rememberGlassBackdrop
@@ -60,6 +61,7 @@ internal enum class LauncherGlassSurfaceKind {
 internal interface LauncherGlassContext {
     val enabled: Boolean
     val motionEnabled: Boolean
+    val style: GlassStyle?
 
     @Composable
     fun surfaceModifier(
@@ -86,6 +88,7 @@ internal interface LauncherGlassContext {
 private object DisabledLauncherGlassContext : LauncherGlassContext {
     override val enabled: Boolean = false
     override val motionEnabled: Boolean = true
+    override val style: GlassStyle? = null
 
     @Composable
     override fun surfaceModifier(
@@ -220,7 +223,7 @@ internal fun LauncherGlassHost(
     // not selected.
     val backdrop = rememberGlassBackdrop()
     val scene = rememberGlassScene()
-    val style = remember(appearance, highContrast, reduceTransparency, theme) {
+    val glassStyle = remember(appearance, highContrast, reduceTransparency, theme) {
         launcherGlassStyle(
             appearance = appearance,
             reduceTransparency = reduceTransparency,
@@ -228,13 +231,14 @@ internal fun LauncherGlassHost(
             darkGlass = theme == LauncherTheme.DARK_GLASS,
         )
     }
-    val context = remember(isGlass, motionEnabled, backdrop, scene, style) {
+    val context = remember(isGlass, motionEnabled, backdrop, scene, glassStyle) {
         if (!isGlass) {
             DisabledLauncherGlassContext
         } else {
             object : LauncherGlassContext {
                 override val enabled: Boolean = true
                 override val motionEnabled: Boolean = motionEnabled
+                override val style: GlassStyle = glassStyle
 
                 @Composable
                 override fun surfaceModifier(

@@ -141,6 +141,49 @@ class HomeLayoutPersistenceIntegrationTest {
     }
 
     @Test
+    fun mainPageFollowsEmptyPagesAndOnlyChangesWithSuccessfulLayoutSaves() {
+        val initial = HomeLayout.empty().copy(pageCount = 4)
+        assertEquals(0, readMainHomePage(context))
+        assertTrue(persistHomeLayoutTransaction(context, initial))
+        setMainHomePage(context, 3)
+        assertEquals(4, storedHomePageCount(readHomeLayoutRaw(context)))
+        val removed = requireNotNull(removeHomePage(initial, 1))
+        val main = homePageAfterRemoval(readMainHomePage(context), 1, removed.pageCount)
+        assertTrue(persistHomeLayoutTransaction(context, removed, expectedLayout = initial, mainHomePage = main))
+        assertEquals(2, readMainHomePage(context))
+        assertEquals(3, storedHomePageCount(readHomeLayoutRaw(context)))
+        assertFalse(persistHomeLayoutTransaction(context, removed, expectedLayout = initial, mainHomePage = 0))
+        assertEquals(2, readMainHomePage(context))
+        val withoutMain = requireNotNull(removeHomePage(removed, main))
+        val fallback = homePageAfterRemoval(main, main, withoutMain.pageCount)
+        assertTrue(persistHomeLayoutTransaction(context, withoutMain, expectedLayout = removed, mainHomePage = fallback))
+        assertEquals(1, readMainHomePage(context))
+    }
+
+    @Test
+    fun pageMoveSavesMainAndBothProjectionsTogetherAndRespectsTheLock() {
+        val original = homeLayoutFromPages(HomePages(listOf(listOf("folder:1"), emptyList(), listOf("app"))))
+        assertTrue(persistHomeLayoutTransaction(context, original, mainHomePage = 1))
+        val move = HomePageMove(2, 0)
+        val moved = requireNotNull(move.applyTo(original))
+        val main = move.remap(readMainHomePage(context))
+        editHomeLayoutLock(context, true).commit()
+        try {
+            assertFalse(persistHomeLayoutTransaction(context, moved, expectedLayout = original, mainHomePage = main))
+            assertEquals(original, parseHomeLayout(readHomeLayoutRaw(context)))
+            assertEquals(1, readMainHomePage(context))
+        } finally {
+            editHomeLayoutLock(context, false).commit()
+        }
+        assertTrue(persistHomeLayoutTransaction(context, moved, expectedLayout = original, mainHomePage = main))
+        assertEquals(2, readMainHomePage(context))
+        assertEquals(moved, parseHomeLayout(readHomeLayoutRaw(context)))
+        assertEquals(moved.toHomePages(), parseHomePages(readHomePagesRaw(context)))
+        assertFalse(persistHomeLayoutTransaction(context, original, expectedLayout = original, mainHomePage = 1))
+        assertEquals(2, readMainHomePage(context))
+    }
+
+    @Test
     fun stalePageCountSaveDoesNotOverwriteAnotherLayoutChange() {
         val original = HomeLayout(order = listOf("app"), narrowPageById = mapOf("app" to 0))
         assertTrue(persistHomeLayoutTransaction(context, original))

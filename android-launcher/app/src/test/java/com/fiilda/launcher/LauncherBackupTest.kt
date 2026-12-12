@@ -46,6 +46,7 @@ class LauncherBackupTest {
             exportedAtMillis = 1763600000000L,
             home = BackupHomeData(
                 favoriteIds = listOf("com.example.a/.Main", "com.example.b/.Main"),
+                mainHomePage = 1,
                 layout = HomeLayout(
                     order = listOf(
                         "widget:clock",
@@ -146,7 +147,7 @@ class LauncherBackupTest {
             }
         """.trimIndent()
         val result = parseLauncherBackup(json) as LauncherBackupParseResult.Success
-        assertFalse(result.payload.settings.homeLayoutLocked)
+        assertEquals(0, result.payload.home.mainHomePage)
         assertFalse(result.payload.settings.homeLayoutLocked)
         assertTrue(result.payload.settings.systemTheme.enabled)
         assertFalse(result.payload.settings.themeRotation.enabled)
@@ -190,6 +191,7 @@ class LauncherBackupTest {
                 folders = emptyList(),
             ),
         )
+        setMainHomePage(context, 1)
         assertTrue(saveLauncherTheme(context, LauncherTheme.WINDOWS_8))
         assertTrue(saveSystemThemeConfig(context, SystemThemeConfig(enabled = false)))
         assertTrue(saveShowAppLabels(context, false))
@@ -237,7 +239,7 @@ class LauncherBackupTest {
         )
 
         assertTrue(restoreLauncherBackup(context, parsed.payload))
-        assertTrue(readHomeLayoutLocked(context))
+        assertEquals(1, readMainHomePage(context))
         assertTrue(readHomeLayoutLocked(context))
 
         // Restored home layout contains backed-up items AND preserves the target device's local items.

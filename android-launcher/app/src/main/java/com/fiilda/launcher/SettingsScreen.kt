@@ -374,7 +374,10 @@ private fun SettingsScreenContent(
                 ),
                 SettingsRow(
                     title = tr("アプリ名を表示", "Show app names"),
-                    summary = tr("ホームとアプリ一覧でアプリ名を表示します", "Shows app names on Home and in the app list"),
+                    summary = tr(
+                        "アプリ名の標準設定です。ホーム、アプリ一覧、フォルダ内でアプリを長押しすると個別に変更できます",
+                        "Sets the default for app names. Long-press an app on Home, in the app list, or in a folder to change it individually.",
+                    ),
                     value = if (showAppLabels) tr("オン", "On") else tr("オフ", "Off"),
                     selected = showAppLabels,
                     isToggle = true,
@@ -521,7 +524,7 @@ private fun SettingsScreenContent(
             rows = listOf(
                 SettingsRow(
                     title = tr("バックアップを保存", "Save backup"),
-                    summary = tr("ホームの配置・フォルダ・Webリンク・テーマや表示設定をJSONファイルに保存します", "Saves Home layout, folders, web links, theme, and display settings to a JSON file"),
+                    summary = tr("ホームの配置・フォルダとカバー画像・Webリンク・テーマや表示設定をJSONファイルに保存します", "Saves Home layout, folders and their cover images, web links, theme, and display settings to a JSON file"),
                     onClick = {
                         if (!backupBusy) {
                             runCatching { exportBackupLauncher.launch(defaultBackupFileName()) }

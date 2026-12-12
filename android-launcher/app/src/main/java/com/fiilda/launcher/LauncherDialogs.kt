@@ -52,7 +52,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -153,7 +152,7 @@ import kotlin.math.roundToInt
  * few roles for the custom themes, so the container roles would fall back to Material's baseline
  * purple. Color is reserved for the selected option and for removal.
  */
-private data class ActionMenuColors(
+internal data class ActionMenuColors(
     val sheet: Color,
     val group: Color,
     val ink: Color,
@@ -173,7 +172,7 @@ private val ActionSheetShape = RoundedCornerShape(
 private val ActionHeaderBadgeShape = RoundedCornerShape(14.dp)
 
 @Composable
-private fun actionMenuColors(): ActionMenuColors {
+internal fun actionMenuColors(): ActionMenuColors {
     val palette = LocalLauncherPalette.current
     val scheme = MaterialTheme.colorScheme
     return when (LocalLauncherTheme.current) {
@@ -226,80 +225,6 @@ private fun actionMenuColors(): ActionMenuColors {
             selected = palette.accent,
             destructive = DarkDestructiveInk,
         )
-    }
-}
-
-@Composable
-private fun HomePageTargetSelector(
-    selectedHomePage: Int,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
-    onAddHomePage: ((Int?) -> Unit) -> Unit,
-    onHomePageSelected: (Int) -> Unit,
-    label: String = tr("追加先", "Add to"),
-    modifier: Modifier = Modifier,
-) {
-    val colors = actionMenuColors()
-    val normalizedSelectedPage = selectedHomePage.coerceIn(0, homePageCount - 1)
-    val pageScrollState = rememberScrollState()
-    val pageWidthPx = with(LocalDensity.current) { 104.dp.roundToPx() }
-    LaunchedEffect(normalizedSelectedPage, homePageCount) {
-        pageScrollState.animateScrollTo(normalizedSelectedPage * pageWidthPx)
-    }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = tr("ホーム画面・$label", "Home pages · $label"),
-                color = colors.muted,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                enabled = !homePageChangePending,
-                onClick = { onAddHomePage { added -> if (added != null) onHomePageSelected(added) } },
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = tr("ホーム画面を追加", "Add Home page"), tint = colors.ink)
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(pageScrollState)) {
-            SingleChoiceSegmentedButtonRow {
-                repeat(homePageCount) { page ->
-                    val isSelected = page == normalizedSelectedPage
-                    SegmentedButton(
-                        selected = isSelected,
-                        enabled = !homePageChangePending,
-                        onClick = { onHomePageSelected(page) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = page,
-                            count = homePageCount,
-                        ),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = colors.selected.copy(alpha = 0.16f),
-                            activeContentColor = colors.ink,
-                            activeBorderColor = colors.outline,
-                            inactiveContainerColor = Color.Transparent,
-                            inactiveContentColor = colors.muted,
-                            inactiveBorderColor = colors.outline,
-                        ),
-                        modifier = Modifier.width(104.dp).semantics(mergeDescendants = true) {
-                            // SegmentedButton already exposes a radio-button role and selected
-                            // state. These labels keep the target's purpose explicit in TalkBack.
-                            contentDescription = tr("$label、ホーム${page + 1}", "$label, Home ${page + 1}")
-                            selected = isSelected
-                            stateDescription = if (isSelected) tr("選択中", "Selected") else tr("選択可能", "Available")
-                        },
-                    ) {
-                        Text(
-                            text = tr("ホーム${page + 1}", "Home ${page + 1}"),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -369,7 +294,7 @@ private data class ActionSizeOption(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ActionMenuSheet(
+internal fun ActionMenuSheet(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -398,25 +323,31 @@ private fun ActionSheet(
     scrollToTopKey: Any? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    ActionMenuSheet(onDismiss = onDismiss) {
+        ActionSheetContent(scrollToTopKey, content)
+    }
+}
+
+@Composable
+private fun ActionSheetContent(
+    scrollToTopKey: Any? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val scrollState = rememberScrollState()
     LaunchedEffect(scrollToTopKey) {
         scrollState.scrollTo(0)
     }
-    ActionMenuSheet(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                // Keep the main menu reachable on the cover display while still allowing
-                // larger font scales to scroll through a subpage's complete option set.
-                .heightIn(max = 640.dp)
-                .nestedScroll(BottomSheetContentScrollConnection)
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
-    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 640.dp)
+            .nestedScroll(BottomSheetContentScrollConnection)
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
 }
 
 @Composable
@@ -426,6 +357,7 @@ private fun ActionSheetHeader(
     showBack: Boolean = false,
     onBack: () -> Unit = {},
     leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = actionMenuColors()
     Row(
@@ -465,6 +397,7 @@ private fun ActionSheetHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        trailing?.invoke()
     }
 }
 
@@ -560,26 +493,6 @@ private fun ActionSection(
     }
 }
 
-@Composable
-private fun ActionGroupPageSelector(
-    selectedHomePage: Int,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
-    onAddHomePage: ((Int?) -> Unit) -> Unit,
-    onHomePageSelected: (Int) -> Unit,
-    label: String,
-) {
-    HomePageTargetSelector(
-        selectedHomePage = selectedHomePage,
-        homePageCount = homePageCount,
-        homePageChangePending = homePageChangePending,
-        onAddHomePage = onAddHomePage,
-        onHomePageSelected = onHomePageSelected,
-        label = label,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-    )
-}
-
 /**
  * Deleting a Home page has its own named section at the end of a long-press menu, apart from the
  * item's own actions, so it is not mistaken for removing the app or widget. It names the page
@@ -588,12 +501,11 @@ private fun ActionGroupPageSelector(
 @Composable
 private fun ActionHomePageRemoval(
     page: Int,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
-    onRemoveHomePage: (Int, (Int?) -> Unit) -> Unit,
+    pageActions: HomePageActions,
     /** Called with the deleted page after the deletion is saved. */
     onRemoved: (Int) -> Unit,
 ) {
+    val homePageCount = pageActions.pages.count
     if (homePageCount <= 1) return
     val normalizedPage = page.coerceIn(0, homePageCount - 1)
     val destinationPage = (normalizedPage - 1).coerceAtLeast(0)
@@ -606,7 +518,7 @@ private fun ActionHomePageRemoval(
             confirmButton = {
                 TextButton(onClick = {
                     confirming = false
-                    onRemoveHomePage(normalizedPage) { result ->
+                    pageActions.remove(normalizedPage) { result ->
                         if (result != null) onRemoved(normalizedPage)
                     }
                 }) { Text(tr("削除", "Delete")) }
@@ -625,7 +537,7 @@ private fun ActionHomePageRemoval(
             text = tr("ホーム${normalizedPage + 1}のページを削除", "Delete the Home ${normalizedPage + 1} page"),
             icon = Icons.Outlined.DeleteSweep,
             destructive = true,
-            onClick = { if (!homePageChangePending) confirming = true },
+            onClick = { if (!pageActions.saving) confirming = true },
         )
     }
 }
@@ -862,24 +774,37 @@ private fun HomeLayoutLockAction(onDismiss: () -> Unit) {
 @Composable
 internal fun HomePageActionDialog(
     page: Int,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
+    pageActions: HomePageActions,
+    onHomePageSelected: (Int) -> Unit,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
     onAddWidget: () -> Unit,
     onAddHomePage: () -> Unit,
-    onRemoveHomePage: (Int, (Int?) -> Unit) -> Unit,
 ) {
     val locked = LocalHomeLayoutLocked.current
-    ActionSheet(onDismiss = { if (!homePageChangePending) onDismiss() }) {
-        if (homePageChangePending) {
+    ActionSheet(onDismiss = { if (!pageActions.saving) onDismiss() }) {
+        if (pageActions.saving) {
             Text(tr("ホーム画面を保存中…", "Saving Home…"), color = actionMenuColors().ink)
             return@ActionSheet
         }
         ActionSheetHeader(
             label = tr("ホーム${page + 1}", "Home ${page + 1}"),
-            subtitle = tr("ホーム画面の操作", "Home screen actions"),
+            subtitle = if (page == pageActions.mainPage) tr("メインホーム", "Main Home") else tr("ホーム画面の操作", "Home screen actions"),
             leading = { ActionHeaderBadge(Icons.Outlined.Home) },
+            trailing = {
+                if (page != pageActions.mainPage) {
+                    SetMainHomeButton(page) {
+                        pageActions.setMain(page)
+                        onDismiss()
+                    }
+                }
+            },
+        )
+        HomePageTargetSelector(
+            pageActions = pageActions,
+            selectedHomePage = page,
+            onHomePageSelected = onHomePageSelected,
+            modifier = Modifier,
         )
         HomeMenuTiles(onOpenSettings) {
             ActionTile(
@@ -900,11 +825,50 @@ internal fun HomePageActionDialog(
         }
         ActionHomePageRemoval(
             page = page,
-            homePageCount = homePageCount,
-            homePageChangePending = homePageChangePending,
-            onRemoveHomePage = onRemoveHomePage,
+            pageActions = pageActions,
             onRemoved = { onDismiss() },
         )
+    }
+}
+
+@Composable
+private fun ActionLabelVisibilitySelector(
+    title: String,
+    selected: Boolean?,
+    allowDefault: Boolean = true,
+    onSelected: (Boolean?) -> Unit,
+) {
+    val colors = actionMenuColors()
+    val options = if (allowDefault) listOf(null, true, false) else listOf(true, false)
+    ActionSection(title) {
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, option ->
+                val label = when (option) {
+                    null -> tr("標準", "Default")
+                    true -> tr("表示", "Show")
+                    false -> tr("非表示", "Hide")
+                }
+                SegmentedButton(
+                    selected = selected == option,
+                    onClick = { if (selected != option) onSelected(option) },
+                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = colors.selected.copy(alpha = 0.16f),
+                        activeContentColor = colors.ink,
+                        activeBorderColor = colors.outline,
+                        inactiveContainerColor = Color.Transparent,
+                        inactiveContentColor = colors.muted,
+                        inactiveBorderColor = colors.outline,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = tr("$title、$label", "$title, $label")
+                    },
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                }
+            }
+        }
     }
 }
 
@@ -919,10 +883,7 @@ internal fun AppActionDialog(
     canUninstall: Boolean,
     initialTargetHomePage: Int,
     currentHomePage: Int?,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
-    onAddHomePage: ((Int?) -> Unit) -> Unit,
-    onRemoveHomePage: (Int, (Int?) -> Unit) -> Unit,
+    pageActions: HomePageActions,
     onDismiss: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -935,6 +896,7 @@ internal fun AppActionDialog(
     onSetContentMode: (AppTileContentMode) -> Boolean,
     onOpenNotificationSettings: () -> Unit,
 ) {
+    val homePageCount = pageActions.pages.count
     val normalizedInitialTargetHomePage = initialTargetHomePage.coerceIn(0, homePageCount - 1)
     val defaultMoveTargetHomePage = if (currentHomePage != null) {
         (currentHomePage.coerceIn(0, homePageCount - 1) + 1) % homePageCount
@@ -944,7 +906,6 @@ internal fun AppActionDialog(
     var addTargetHomePage by rememberSaveable(
         favoriteId(app),
         isFavorite,
-        initialTargetHomePage,
     ) {
         mutableIntStateOf(normalizedInitialTargetHomePage)
     }
@@ -961,10 +922,10 @@ internal fun AppActionDialog(
     val locked = LocalHomeLayoutLocked.current
     var menuPage by remember(locked) { mutableStateOf(ActionMenuPage.MAIN) }
     ActionSheet(
-        onDismiss = { if (!homePageChangePending) onDismiss() },
+        onDismiss = { if (!pageActions.saving) onDismiss() },
         scrollToTopKey = menuPage,
     ) {
-        if (homePageChangePending) {
+        if (pageActions.saving) {
             Text(tr("ホーム画面を保存中…", "Saving Home…"), color = actionMenuColors().ink)
             return@ActionSheet
         }
@@ -987,14 +948,26 @@ internal fun AppActionDialog(
                         onClick = onOpenAppInfo,
                     )
                 }
+                val context = LocalContext.current
+                val id = favoriteId(app)
+                val overrides = LocalAppLabelOverrides.current
+                ActionLabelVisibilitySelector(
+                    title = if (LocalShowAppLabels.current) {
+                        tr("アプリ名（標準は表示）", "App name (shown by default)")
+                    } else {
+                        tr("アプリ名（標準は非表示）", "App name (hidden by default)")
+                    },
+                    selected = overrides[id],
+                ) { visible ->
+                    val updated = if (visible == null) overrides - id else overrides + (id to visible)
+                    editAppLabelOverrides(context, updated).apply()
+                }
                 if (!isFavorite && !locked) {
                     ActionGroup {
                         // A target is only relevant while adding an app or widget.
-                        ActionGroupPageSelector(
+                        HomePageTargetSelector(
                             selectedHomePage = addTargetHomePage,
-                            homePageCount = homePageCount,
-                            homePageChangePending = homePageChangePending,
-                            onAddHomePage = onAddHomePage,
+                            pageActions = pageActions,
                             onHomePageSelected = { addTargetHomePage = it },
                             label = tr("追加先", "Add to"),
                         )
@@ -1039,11 +1012,9 @@ internal fun AppActionDialog(
                     }
                     if (!locked && currentHomePage != null) {
                         ActionGroup {
-                            ActionGroupPageSelector(
+                            HomePageTargetSelector(
                                 selectedHomePage = moveTargetHomePage,
-                                homePageCount = homePageCount,
-                                homePageChangePending = homePageChangePending,
-                                onAddHomePage = onAddHomePage,
+                                pageActions = pageActions,
                                 onHomePageSelected = { moveTargetHomePage = it },
                                 label = tr("移動先", "Move to"),
                             )
@@ -1087,9 +1058,7 @@ internal fun AppActionDialog(
                 selectedPage?.let { page ->
                     ActionHomePageRemoval(
                         page = page,
-                        homePageCount = homePageCount,
-                        homePageChangePending = homePageChangePending,
-                        onRemoveHomePage = onRemoveHomePage,
+                        pageActions = pageActions,
                         onRemoved = { removed ->
                             val remaining = homePageCount - 1
                             if (isFavorite) {
@@ -1208,15 +1177,14 @@ internal fun WidgetSelectorDialog(
     providerGroups: List<WidgetPickerGroup>,
     preferredPackage: String?,
     selectedHomePage: Int,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
-    onAddHomePage: ((Int?) -> Unit) -> Unit,
+    pageActions: HomePageActions,
     onHomePageSelected: (Int) -> Unit,
     onBuiltIn: (HomeWidget, Int) -> Unit,
     onExternal: (WidgetPickerProvider, Int) -> Unit,
     onWebLink: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val homePageCount = pageActions.pages.count
     val orderedGroups = remember(providerGroups, preferredPackage) {
         providerGroups.sortedWith(
             compareByDescending<WidgetPickerGroup> { it.packageName == preferredPackage }
@@ -1239,8 +1207,8 @@ internal fun WidgetSelectorDialog(
         mutableIntStateOf(selectedHomePage.coerceIn(0, homePageCount - 1))
     }
     val colors = actionMenuColors()
-    ActionMenuSheet(onDismiss = { if (!homePageChangePending) onDismiss() }) {
-        if (homePageChangePending) {
+    ActionMenuSheet(onDismiss = { if (!pageActions.saving) onDismiss() }) {
+        if (pageActions.saving) {
             Text(tr("ホーム画面を保存中…", "Saving Home…"), modifier = Modifier.padding(24.dp), color = colors.ink)
             return@ActionMenuSheet
         }
@@ -1277,14 +1245,13 @@ internal fun WidgetSelectorDialog(
             }
             HomePageTargetSelector(
                 selectedHomePage = pickerHomePage,
-                homePageCount = homePageCount,
-                homePageChangePending = homePageChangePending,
-                onAddHomePage = onAddHomePage,
+                pageActions = pageActions,
                 onHomePageSelected = { targetHomePage ->
-                    val normalizedTarget = targetHomePage.coerceIn(0, homePageCount - 1)
-                    pickerHomePage = normalizedTarget
-                    onHomePageSelected(normalizedTarget)
+                    // A newly committed page is outside the count captured before the save.
+                    pickerHomePage = targetHomePage
+                    onHomePageSelected(targetHomePage)
                 },
+                label = tr("追加先", "Add to"),
                 modifier = Modifier.padding(top = 8.dp),
             )
             LazyColumn(
@@ -1721,16 +1688,14 @@ internal fun WidgetActionDialog(
     onEdit: (() -> Unit)? = null,
     availableSizes: List<WidgetSizeChoice> = FixedWidgetSizeChoices,
     currentHomePage: Int?,
-    homePageCount: Int,
-    homePageChangePending: Boolean,
-    onAddHomePage: ((Int?) -> Unit) -> Unit,
-    onRemoveHomePage: (Int, (Int?) -> Unit) -> Unit,
+    pageActions: HomePageActions,
     onMove: (Int) -> Boolean,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
     onSetSize: (WidgetSizeChoice) -> Boolean,
     onRemove: () -> Boolean,
 ) {
+    val homePageCount = pageActions.pages.count
     val locked = LocalHomeLayoutLocked.current
     var showSizes by remember(locked) { mutableStateOf(false) }
     var moveTargetHomePage by rememberSaveable(label) {
@@ -1740,10 +1705,10 @@ internal fun WidgetActionDialog(
         moveTargetHomePage = moveTargetHomePage.coerceIn(0, homePageCount - 1)
     }
     ActionSheet(
-        onDismiss = { if (!homePageChangePending) onDismiss() },
+        onDismiss = { if (!pageActions.saving) onDismiss() },
         scrollToTopKey = showSizes,
     ) {
-        if (homePageChangePending) {
+        if (pageActions.saving) {
             Text(tr("ホーム画面を保存中…", "Saving Home…"), color = actionMenuColors().ink)
             return@ActionSheet
         }
@@ -1795,11 +1760,9 @@ internal fun WidgetActionDialog(
             }
             if (currentHomePage != null) {
                 ActionGroup {
-                    ActionGroupPageSelector(
+                    HomePageTargetSelector(
                         selectedHomePage = moveTargetHomePage,
-                        homePageCount = homePageCount,
-                        homePageChangePending = homePageChangePending,
-                        onAddHomePage = onAddHomePage,
+                        pageActions = pageActions,
                         onHomePageSelected = { moveTargetHomePage = it },
                         label = tr("移動先", "Move to"),
                     )
@@ -1822,9 +1785,7 @@ internal fun WidgetActionDialog(
                 // Follows the page picked under Move to.
                 ActionHomePageRemoval(
                     page = moveTargetHomePage,
-                    homePageCount = homePageCount,
-                    homePageChangePending = homePageChangePending,
-                    onRemoveHomePage = onRemoveHomePage,
+                    pageActions = pageActions,
                     onRemoved = { removed ->
                         moveTargetHomePage = homePageAfterRemoval(moveTargetHomePage, removed, homePageCount - 1)
                     },
@@ -2107,24 +2068,135 @@ internal fun WebLinkEditorDialog(
     }
 }
 
+private enum class FolderMenuPage { MAIN, ADD, ORGANIZE }
+
 @Composable
-internal fun FolderActionDialog(
+internal fun FolderActionMenu(
     folder: HomeFolder,
+    posture: Posture,
+    installedApps: List<LaunchableApp>,
+    folders: List<HomeFolder>,
     onDismiss: () -> Unit,
+    loadingCover: Boolean,
+    onShowLabel: (Boolean) -> Unit,
+    onPickCover: () -> Unit,
+    onRemoveCover: () -> Unit,
     onSetSize: (HomeFolderSize) -> Boolean,
     onRename: (String) -> Boolean,
+    onAddApps: (List<LaunchableApp>) -> Boolean,
+    onReorder: (List<String>) -> Boolean,
+    onRemoveApp: (LaunchableApp) -> Boolean,
     onDissolve: () -> Boolean,
 ) {
     val colors = actionMenuColors()
+    val locked = LocalHomeLayoutLocked.current
+    var page by remember(folder.id, locked) { mutableStateOf(FolderMenuPage.MAIN) }
     var name by rememberSaveable(folder.id) { mutableStateOf(folder.name) }
     val canRename = name != folder.name
     val rename = { if (onRename(name)) onDismiss() }
-    ActionSheet(onDismiss = onDismiss) {
+    if (page != FolderMenuPage.MAIN) {
+        val back = { page = FolderMenuPage.MAIN }
+        BackHandler(onBack = back)
+        // The grid scrolls independently, keeping its title and actions in view.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .nestedScroll(BottomSheetContentScrollConnection)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (page == FolderMenuPage.ADD) {
+                val candidates = remember(installedApps, folders) {
+                    val owned = folders.flatMapTo(mutableSetOf()) { it.memberIds }
+                    installedApps.filterNot { favoriteId(it) in owned }
+                }
+                var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+                val selected = remember(candidates, selectedIds) {
+                    candidates.filter { favoriteId(it) in selectedIds }
+                }
+                ActionSheetHeader(
+                    label = tr("アプリを追加", "Add apps"),
+                    subtitle = tr("${folder.name}・${selected.size}個選択中", "${folder.name} · ${selected.size} selected"),
+                    showBack = true,
+                    onBack = back,
+                )
+                if (candidates.isEmpty()) {
+                    ActionNote(tr("追加できるアプリがありません", "No apps available to add"))
+                } else {
+                    FolderAddGrid(
+                        apps = candidates,
+                        posture = posture,
+                        selectedIds = selectedIds,
+                        onToggle = { id ->
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        },
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = back) { Text(tr("キャンセル", "Cancel"), color = colors.ink) }
+                    TextButton(
+                        enabled = selected.isNotEmpty(),
+                        onClick = { if (onAddApps(selected)) back() },
+                    ) { Text(tr("追加", "Add")) }
+                }
+            } else {
+                val members = remember(installedApps, folder.memberIds) {
+                    val byId = installedApps.associateBy(::favoriteId)
+                    folder.memberIds.mapNotNull(byId::get)
+                }
+                ActionSheetHeader(
+                    label = tr("アプリを整理", "Organize apps"),
+                    subtitle = tr("長押ししてドラッグで並べ替え", "Touch and hold to reorder"),
+                    showBack = true,
+                    onBack = back,
+                )
+                if (members.isEmpty()) {
+                    ActionNote(tr("表示できるアプリがありません", "No apps available"))
+                } else {
+                    FolderMemberGrid(
+                        apps = members,
+                        posture = posture,
+                        onRemoveApp = onRemoveApp,
+                        onReorder = onReorder,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                TextButton(onClick = back, modifier = Modifier.align(Alignment.End)) {
+                    Text(tr("完了", "Done"))
+                }
+            }
+        }
+        return
+    }
+    ActionSheetContent {
         ActionSheetHeader(
             label = folder.name.ifBlank { tr("フォルダ", "Folder") },
             subtitle = tr("フォルダ・${folder.memberIds.size}個のアプリ", "Folder · ${folder.memberIds.size} apps"),
-            leading = { ActionHeaderBadge(Icons.Outlined.Folder) },
+            leading = {
+                if (folder.coverId != null) {
+                    FolderCover(folder.coverId, Modifier.size(48.dp).clip(ActionHeaderBadgeShape))
+                } else {
+                    ActionHeaderBadge(Icons.Outlined.Folder)
+                }
+            },
         )
+        if (!locked) {
+            ActionTileRow {
+                ActionTile(
+                    text = tr("アプリを追加", "Add apps"),
+                    icon = Icons.Filled.Add,
+                    onClick = { page = FolderMenuPage.ADD },
+                )
+                ActionTile(
+                    text = tr("アプリを整理", "Organize apps"),
+                    icon = Icons.Outlined.Edit,
+                    onClick = { page = FolderMenuPage.ORGANIZE },
+                )
+            }
+        }
         ActionSection(tr("名前", "Name")) {
             OutlinedTextField(
                 value = name,
@@ -2154,9 +2226,10 @@ internal fun FolderActionDialog(
                 ),
             )
         }
-        if (LocalHomeLayoutLocked.current) {
+        FolderAppearanceControls(folder, loadingCover, onShowLabel, onPickCover, onRemoveCover)
+        if (locked) {
             ActionNote(tr("ホームの配置をロック中", "Home layout is locked"))
-            return@ActionSheet
+            return@ActionSheetContent
         }
         ActionSection(tr("サイズ", "Size")) {
             ActionSizeChoiceGrid(
@@ -2176,14 +2249,72 @@ internal fun FolderActionDialog(
                 },
             )
         }
-        ActionGroup {
-            ActionRow(
-                text = tr("フォルダを解散", "Ungroup folder"),
-                icon = Icons.Outlined.FolderOff,
-                destructive = true,
-                onClick = { if (onDissolve()) onDismiss() },
-            )
+        FolderDissolveAction { if (onDissolve()) onDismiss() }
+    }
+}
+
+@Composable
+internal fun FolderAppearanceControls(
+    folder: HomeFolder,
+    loadingCover: Boolean,
+    onShowLabel: (Boolean) -> Unit,
+    onPickCover: () -> Unit,
+    onRemoveCover: () -> Unit,
+) {
+    ActionLabelVisibilitySelector(
+        title = tr("ホームのフォルダ名", "Folder name on Home"),
+        selected = folder.showLabel,
+        allowDefault = false,
+    ) { onShowLabel(requireNotNull(it)) }
+    ActionSection(tr("カバー画像", "Cover image")) {
+        if (loadingCover) {
+            ActionNote(tr("画像を読み込み中…", "Loading image…"))
+        } else {
+            ActionGroup {
+                ActionRow(
+                    text = if (folder.showsPreview) tr("画像を選ぶ", "Choose image") else tr("画像を変更", "Change image"),
+                    icon = Icons.Outlined.Image,
+                    onClick = onPickCover,
+                )
+                if (!folder.showsPreview) {
+                    ActionRow(
+                        text = tr("画像を外して中身を表示", "Remove image and show apps"),
+                        icon = Icons.Outlined.HideImage,
+                        onClick = onRemoveCover,
+                    )
+                }
+            }
+            ActionNote(tr("画像を設定すると、フォルダを開くまで中のアプリを隠します。", "A cover hides the apps until you open the folder."))
         }
+    }
+}
+
+@Composable
+private fun FolderDissolveAction(onDissolve: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    ActionGroup {
+        ActionRow(
+            text = tr("フォルダを解散", "Ungroup folder"),
+            icon = Icons.Outlined.FolderOff,
+            destructive = true,
+            onClick = { confirming = true },
+        )
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(tr("フォルダを解散しますか？", "Ungroup folder?")) },
+            text = { Text(tr("中のアプリはすべてホームに戻ります。", "All apps in this folder will return to Home.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onDissolve()
+                }) { Text(tr("解散", "Ungroup")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(tr("キャンセル", "Cancel")) }
+            },
+        )
     }
 }
 

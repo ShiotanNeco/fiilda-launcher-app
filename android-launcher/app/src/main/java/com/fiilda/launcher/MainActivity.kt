@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (isSystemHomeIntent(intent)) {
+        if (savedInstanceState == null && isSystemHomeIntent(intent)) {
             homeIntentRequest = 1
         }
         val restoredPendingId = savedInstanceState

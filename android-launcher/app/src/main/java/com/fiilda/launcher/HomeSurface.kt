@@ -155,7 +155,7 @@ internal fun HomeSurface(
     onLongPressApp: (LaunchableApp, Int, HomeSizePresentation) -> Unit,
     onLongPressWidget: (HomeItem, Int, HomeSizePresentation) -> Unit,
     onLongPressPinnedShortcut: (ResolvedPinnedShortcut, Int, HomeSizePresentation) -> Unit,
-    onLongPressFolder: (HomeFolder, Int, HomeSizePresentation) -> Unit,
+    onLongPressFolder: (HomeFolder) -> Unit,
     onFolderDrop: (String, String) -> Boolean,
     homeDragCoordinator: HomeDragCoordinator,
     onPreviewOrder: (Int, List<String>) -> Unit,
@@ -295,9 +295,7 @@ internal fun HomeSurface(
                         HomeSizePresentation.NARROW,
                     )
                 },
-                onLongPressFolder = { folder ->
-                    onLongPressFolder(folder, homePageIndex, HomeSizePresentation.NARROW)
-                },
+                onLongPressFolder = onLongPressFolder,
                 onFolderDrop = onFolderDrop,
                 homePageIndex = homePageIndex,
                 homeDragCoordinator = homeDragCoordinator,
@@ -370,13 +368,7 @@ internal fun HomeSurface(
                             HomeSizePresentation.WIDE,
                         )
                     },
-                    onLongPressFolder = { folder ->
-                        onLongPressFolder(
-                            folder,
-                            homePageContaining(homePages, folder.id) ?: 0,
-                            HomeSizePresentation.WIDE,
-                        )
-                    },
+                    onLongPressFolder = onLongPressFolder,
                     onFolderDrop = onFolderDrop,
                     mediaState = mediaState,
                     onOpenMediaSettings = openMediaSettings,
@@ -1483,7 +1475,7 @@ private fun HomeBoard(
                     appContentMode == AppTileContentMode.NOTIFICATIONS &&
                     notificationTileCapacity(appTileSizes[item.id] ?: AppTileSize.SMALL) > 0 &&
                     notificationsForItem.isNotEmpty()
-                val folderApps = if (item is HomeItem.Folder) {
+                val folderApps = if (item is HomeItem.Folder && item.folder.showsPreview) {
                     item.folder.memberIds.mapNotNull(appsById::get)
                 } else {
                     emptyList()
@@ -2557,8 +2549,8 @@ private fun EmptyHomePageHint(modifier: Modifier) {
         )
         Text(
             text = tr(
-                "空白を長押しするとホームのメニューが開きます。アプリはアプリ一覧で長押しして追加できます。",
-                "Long press an empty space for Home actions. To add an app, long press it in the app list.",
+                "下のホームボタンを長押しすると、ページを並べ替えられます。アプリはアプリ一覧で長押しして追加できます。",
+                "Touch and hold the Home button below to reorder pages. To add an app, touch and hold it in the app list.",
             ),
             color = FiiLDAMuted,
             fontSize = 13.sp,

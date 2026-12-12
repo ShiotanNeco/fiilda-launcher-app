@@ -25,6 +25,13 @@ class AppLabelVisibilityTest {
     }
 
     @Test
+    fun appPreferenceWinsOverEitherDefaultAndNeverHidesShortcutLabels() {
+        assertTrue(shouldRenderAppLabel(showAppLabels = false, overrideValue = true))
+        assertFalse(shouldRenderAppLabel(showAppLabels = true, overrideValue = false))
+        assertTrue(shouldRenderAppLabel(showAppLabels = false, isAppLabel = false, overrideValue = false))
+    }
+
+    @Test
     fun preferenceKeyIsStableAndUsesExistingPreferenceStore() {
         assertEquals("show_app_labels", ShowAppLabelsPreferenceKey)
         assertEquals("fiilda_preferences", LauncherThemePreferencesName)
