@@ -5,12 +5,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.graphics.Bitmap
+import android.graphics.Insets
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -250,6 +252,29 @@ class GlassWallpaperTest {
         assertSame(previous, controller.state.bitmap)
         assertTrue(controller.state.hasWallpaper)
         assertEquals("読み込み失敗", controller.state.errorMessage)
+    }
+
+    @Test
+    fun barIconsUseTheVisibleTopAndBottomOfTheWallpaper() {
+        val pixels = intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.BLACK)
+        val bitmap = Bitmap.createBitmap(pixels, 1, 2, Bitmap.Config.ARGB_8888)
+        val size = IntSize(100, 200)
+        val bars = Insets.of(0, 16, 0, 12)
+        assertEquals(SystemBarIcons(true, false), glassWallpaperBarIcons(bitmap, GlassWallpaperCrop(), size, bars))
+        val top = GlassWallpaperCrop(zoom = 2f, centerY = 0f)
+        assertEquals(SystemBarIcons(true, true), glassWallpaperBarIcons(bitmap, top, size, bars))
+        assertEquals(SystemBarIcons(false, false), glassWallpaperBarIcons(bitmap, top.copy(centerY = 1f), size, bars))
+        assertEquals(SystemBarIcons(false, false), glassWallpaperBarIcons(bitmap, top, IntSize.Zero, bars))
+    }
+
+    @Test
+    fun landscapeNavigationIconsFollowTheSideWithTheButtons() {
+        val pixels = intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.BLACK)
+        val bitmap = Bitmap.createBitmap(pixels, 2, 1, Bitmap.Config.ARGB_8888)
+        fun darkNavigation(bars: Insets) =
+            glassWallpaperBarIcons(bitmap, GlassWallpaperCrop(), IntSize(200, 100), bars).darkNavigation
+        assertTrue(darkNavigation(Insets.of(12, 16, 0, 0)))
+        assertFalse(darkNavigation(Insets.of(0, 16, 12, 0)))
     }
 
     @Test

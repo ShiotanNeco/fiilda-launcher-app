@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.FiiLDA" parent="Base.Theme.FiiLDA.TransparentBars">
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    </style>
+</resources>

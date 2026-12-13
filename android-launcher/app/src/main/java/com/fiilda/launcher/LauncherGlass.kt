@@ -8,12 +8,6 @@ import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -24,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -303,31 +296,7 @@ internal fun LauncherGlassHost(
                     modifier = Modifier.fillMaxSize(),
                     contentVersion = wallpaperVersion ?: "default-wallpaper",
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        GlassWallpaper(modifier = Modifier.fillMaxSize())
-                        // MainActivity deliberately draws behind transparent system bars and
-                        // keeps white system icons for the GLASS palette. Keep the contrast aid
-                        // inside the backdrop so the same darkened inset is present when a glass
-                        // surface samples the fixed wallpaper, while leaving the rest of the
-                        // image fully clear.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .windowInsetsTopHeight(WindowInsets.statusBars)
-                                .align(Alignment.TopCenter)
-                                .background(Color.Black.copy(alpha = 0.45f)),
-                        )
-                        // The transparent gesture area can also land on a bright photo. This
-                        // small bottom-only scrim protects the white system handle without
-                        // changing the app-owned navigation surface or its measured padding.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                                .align(Alignment.BottomCenter)
-                                .background(Color.Black.copy(alpha = 0.35f)),
-                        )
-                    }
+                    GlassWallpaper(modifier = Modifier.fillMaxSize())
                 }
             }
             // Keep one unconditional content call site. Theme changes therefore update the

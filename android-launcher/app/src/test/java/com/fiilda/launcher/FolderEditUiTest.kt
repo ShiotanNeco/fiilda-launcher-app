@@ -1,9 +1,11 @@
 package com.fiilda.launcher
 
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -150,6 +152,7 @@ class FolderEditUiTest {
             assertEquals(app, openedApp)
             assertTrue(member.config[SemanticsActions.OnLongClick].action?.invoke() == true)
             assertEquals(app, selectedApp)
+            assertFolderRespectsSideInsets(sheet.allViews.first { it is RootForTest })
         } finally {
             controller.pause().stop().destroy()
         }
@@ -241,6 +244,22 @@ class FolderEditUiTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    private fun assertFolderRespectsSideInsets(root: View) {
+        root.dispatchApplyWindowInsets(WindowInsets.Builder().build())
+        advanceFrames()
+        val titleLeft = requireNotNull(root.findText("仕事")).boundsInRoot.left
+        val closeRight = requireNotNull(root.findDescription("閉じる")).boundsInRoot.right
+        root.dispatchApplyWindowInsets(
+            WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.displayCutout(), Insets.of(48, 0, 20, 0))
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 72, 0))
+                .build(),
+        )
+        advanceFrames()
+        assertEquals(titleLeft + 48f, requireNotNull(root.findText("仕事")).boundsInRoot.left, 0.5f)
+        assertEquals(closeRight - 72f, requireNotNull(root.findDescription("閉じる")).boundsInRoot.right, 0.5f)
     }
 
     private fun dialogView(): View {

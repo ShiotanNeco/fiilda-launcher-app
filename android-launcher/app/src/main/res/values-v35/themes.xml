@@ -1,0 +1,4 @@
+<resources>
+    <!-- Android 15+ draws non-floating windows into cutouts and behind system bars by default. -->
+    <style name="Theme.FiiLDA" parent="Base.Theme.FiiLDA" />
+</resources>

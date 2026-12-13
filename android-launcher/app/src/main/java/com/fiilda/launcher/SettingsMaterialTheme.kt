@@ -1,7 +1,6 @@
 package com.fiilda.launcher
 
 import android.os.Build
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -10,13 +9,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.core.view.WindowInsetsControllerCompat
 
 /**
  * The settings surface has its own Material 3 boundary so launcher themes cannot leak their
@@ -33,22 +29,6 @@ internal fun SettingsMaterialTheme(content: @Composable () -> Unit) {
             if (systemDarkTheme) darkColorScheme() else lightColorScheme()
         }
     }
-    val activity = context as? ComponentActivity
-    // This value is supplied by the parent FiiLDA theme. It is intentionally used only for
-    // restoration; the settings surface always follows the system light/dark mode above.
-    val parentPaletteIsLight = LocalLauncherPalette.current.isLight
-
-    DisposableEffect(activity, parentPaletteIsLight, systemDarkTheme) {
-        onDispose {
-            restoreLauncherSystemBars(activity, parentPaletteIsLight)
-        }
-    }
-    // FiiLDATheme also owns the same window, so reapply after every settings recomposition (for
-    // example, when a launcher theme is selected) to keep the nested surface authoritative.
-    SideEffect {
-        applySettingsSystemBars(activity, systemDarkTheme)
-    }
-
     MaterialTheme(
         colorScheme = colorScheme,
         shapes = SettingsShapes,
@@ -63,29 +43,3 @@ private val SettingsShapes = Shapes(
     large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
-
-private fun applySettingsSystemBars(
-    activity: ComponentActivity?,
-    systemDarkTheme: Boolean,
-) {
-    activity?.window?.let { window ->
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !systemDarkTheme
-            isAppearanceLightNavigationBars = !systemDarkTheme
-        }
-    }
-}
-
-private fun restoreLauncherSystemBars(
-    activity: ComponentActivity?,
-    parentPaletteIsLight: Boolean,
-) {
-    activity?.window?.let { window ->
-        // Restoring the icon appearance from the parent palette also handles a theme changed in
-        // Settings.
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = parentPaletteIsLight
-            isAppearanceLightNavigationBars = parentPaletteIsLight
-        }
-    }
-}

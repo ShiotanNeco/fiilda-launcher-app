@@ -104,14 +104,14 @@ internal val LocalShowOnboarding = staticCompositionLocalOf<() -> Unit> { {} }
 
 /** Hosts the launcher and lays the tutorial over it when it should be shown. */
 @Composable
-internal fun OnboardingHost(content: @Composable () -> Unit) {
+internal fun OnboardingHost(content: @Composable (showing: Boolean) -> Unit) {
     val context = LocalContext.current
     var showing by remember { mutableStateOf(shouldShowOnboarding(context)) }
     CompositionLocalProvider(LocalShowOnboarding provides { showing = true }) {
         Box(modifier = Modifier.fillMaxSize()) {
             // The launcher's own layers use zIndex (Settings is 1f); keeping them in a child box
             // stops those values from lifting them above the tutorial.
-            Box(modifier = Modifier.fillMaxSize()) { content() }
+            Box(modifier = Modifier.fillMaxSize()) { content(showing) }
             if (showing) {
                 OnboardingTutorial(
                     onFinish = {

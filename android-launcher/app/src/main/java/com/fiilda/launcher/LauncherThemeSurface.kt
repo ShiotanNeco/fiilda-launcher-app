@@ -1,9 +1,13 @@
 package com.fiilda.launcher
 
 import android.content.SharedPreferences
+import android.graphics.Insets
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -19,6 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -56,6 +63,44 @@ internal val FiiLDAQuiet: Color
     @Composable get() = LocalLauncherPalette.current.quiet
 internal val FiiLDACyan: Color
     @Composable get() = LocalLauncherPalette.current.accent
+
+internal data class SystemBarIcons(val darkStatus: Boolean, val darkNavigation: Boolean = darkStatus)
+
+/** Only the topmost surface controls the activity window, including when Settings closes. */
+@Composable
+internal fun LauncherSystemBarIcons(settingsVisible: Boolean = false, wallpaperVisible: Boolean = false) {
+    val window = (LocalContext.current as? ComponentActivity)?.window ?: return
+    val icons = when {
+        settingsVisible -> SystemBarIcons(!isSystemInDarkTheme())
+        wallpaperVisible && LocalLauncherTheme.current.isGlass -> rememberWallpaperBarIcons()
+        else -> SystemBarIcons(LocalLauncherPalette.current.isLight)
+    }
+    SideEffect {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = icons.darkStatus
+            isAppearanceLightNavigationBars = icons.darkNavigation
+        }
+    }
+}
+
+@Composable
+private fun rememberWallpaperBarIcons(): SystemBarIcons {
+    val state = LocalGlassWallpaperController.current?.state
+    val bitmap = state?.bitmap ?: return SystemBarIcons(false)
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val navigation = WindowInsets.navigationBars
+    val bars = Insets.of(
+        navigation.getLeft(density, direction),
+        WindowInsets.statusBars.getTop(density),
+        navigation.getRight(density, direction),
+        navigation.getBottom(density),
+    )
+    return remember(bitmap, state.crop, size, bars) {
+        glassWallpaperBarIcons(bitmap, state.crop, size, bars)
+    }
+}
 
 @Composable
 internal fun FiiLDATheme(content: @Composable () -> Unit) {
@@ -201,16 +246,6 @@ internal fun FiiLDATheme(content: @Composable () -> Unit) {
             true
         } else {
             false
-        }
-    }
-    // MainActivity draws behind transparent system bars, so only the icon colors follow the palette.
-    val activity = context as? ComponentActivity
-    SideEffect {
-        activity?.window?.let { window ->
-            WindowInsetsControllerCompat(window, window.decorView).apply {
-                isAppearanceLightStatusBars = palette.isLight
-                isAppearanceLightNavigationBars = palette.isLight
-            }
         }
     }
     val colorScheme = materialColorScheme ?: if (launcherTheme == LauncherTheme.CLASSIC) {

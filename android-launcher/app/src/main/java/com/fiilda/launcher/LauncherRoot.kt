@@ -198,6 +198,7 @@ internal fun FiiLDALauncher(
     onWidgetResultListener: (WidgetResultListener?) -> Unit,
     onAppLaunchFailure: () -> Unit,
     lifecycleRefreshToken: Int,
+    onboardingVisible: Boolean,
     appCatalogRefreshToken: Int = 0,
     homeIntentRequest: Int = 0,
 ) {
@@ -2023,6 +2024,10 @@ internal fun FiiLDALauncher(
         }
     }
 
+    LauncherSystemBarIcons(
+        settingsVisible = showSettingsScreen && !onboardingVisible,
+        wallpaperVisible = !onboardingVisible && folderExpansionSession == null,
+    )
     LauncherGlassHost(modifier = Modifier.fillMaxSize()) {
         val glassEnabled = LocalLauncherGlass.current.enabled
         Box(

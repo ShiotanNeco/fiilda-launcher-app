@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 
 /**
  * Receives Chrome and other publisher requests to create a launcher shortcut. This activity is
@@ -38,6 +39,7 @@ class PinShortcutConfirmationActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val restoredPlatformAccepted = savedInstanceState
             ?.getBoolean(SavedAcceptedPinKey, false) == true
         if (!restoredPlatformAccepted && rejectLockedLayout()) return
@@ -94,6 +96,7 @@ class PinShortcutConfirmationActivity : ComponentActivity() {
         val icon = shortcutIcon(info, record)
         setContent {
             FiiLDATheme {
+                LauncherSystemBarIcons()
                 PinShortcutConfirmationDialog(
                     label = record.label,
                     icon = icon,

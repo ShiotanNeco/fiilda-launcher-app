@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Insets
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.ColorUtils
 import dev.glasslab.glass.GlassBackdrop
 import dev.glasslab.glass.GlassSurface
 import dev.glasslab.glass.rememberGlassBackdrop
@@ -838,13 +840,48 @@ private fun decodeNormalizedBitmap(file: File, strictExif: Boolean): Bitmap? {
     return decoded
 }
 
+private val GlassWallpaperStartColor = 0xFF1E3144.toInt()
 private val GlassWallpaperDefaultBrush = Brush.linearGradient(
     colors = listOf(
-        Color(0xFF1E3144),
+        Color(GlassWallpaperStartColor),
         Color(0xFF3E6177),
         Color(0xFF182838),
     ),
 )
+
+/** Sample each visible edge independently so a bright sky and dark foreground can share a photo. */
+internal fun glassWallpaperBarIcons(
+    bitmap: Bitmap,
+    crop: GlassWallpaperCrop,
+    size: IntSize,
+    bars: Insets,
+): SystemBarIcons {
+    if (bitmap.isRecycled || size.width <= 0 || size.height <= 0) return SystemBarIcons(false)
+    val source = glassWallpaperSourceRect(
+        bitmap.width, bitmap.height, size.width.toFloat(), size.height.toFloat(), crop,
+    )
+    fun prefersDarkIcons(position: Float, vertical: Boolean = false): Boolean {
+        val samples = 9
+        val bright = (0 until samples).count { index ->
+            val along = (index + 0.5f) / samples
+            val x = source.left + source.width * (if (vertical) position else along)
+            val y = source.top + source.height * (if (vertical) along else position)
+            val pixel = bitmap.getPixel(
+                x.toInt().coerceIn(0, bitmap.width - 1),
+                y.toInt().coerceIn(0, bitmap.height - 1),
+            )
+            val background = ColorUtils.compositeColors(pixel, GlassWallpaperStartColor)
+            accessibleTileForegroundArgb(background) == android.graphics.Color.BLACK
+        }
+        return bright > samples / 2
+    }
+    val darkNavigation = when {
+        bars.left > 0 -> prefersDarkIcons(bars.left * 0.5f / size.width, vertical = true)
+        bars.right > 0 -> prefersDarkIcons(1f - bars.right * 0.5f / size.width, vertical = true)
+        else -> prefersDarkIcons(1f - bars.bottom * 0.5f / size.height)
+    }
+    return SystemBarIcons(prefersDarkIcons(bars.top * 0.5f / size.height), darkNavigation)
+}
 
 /** Draws the selected wallpaper with its saved crop; the default is a broad blue-gray color field. */
 @Composable

@@ -1,14 +1,21 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.FiiLDA" parent="android:style/Theme.Material.NoActionBar">
+<resources>
+    <style name="Base.Theme.FiiLDA" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:colorAccent">@color/fiilda_cyan</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+
+    <!-- Android 10–14 need explicit transparency when drawing behind system bars. -->
+    <style name="Base.Theme.FiiLDA.TransparentBars" parent="Base.Theme.FiiLDA">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowDisablePreview">true</item>
-        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="28">shortEdges</item>
+        <item name="android:enforceStatusBarContrast">false</item>
     </style>
+
+    <style name="Theme.FiiLDA" parent="Base.Theme.FiiLDA.TransparentBars" />
 </resources>
